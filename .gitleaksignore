@@ -1,0 +1,5 @@
+# Reviewed false positives: the public SQL migration marker 'ownership_v1', not credentials.
+b9495af83df16ed8759248d6cbd9a3f9f22583e1:server/legacy-store.js:generic-api-key:33
+b9495af83df16ed8759248d6cbd9a3f9f22583e1:server/legacy-store.js:generic-api-key:86
+ed45940de6be22cae0c1ea51ee6cde5c5a1883e7:server/store.js:generic-api-key:32
+ed45940de6be22cae0c1ea51ee6cde5c5a1883e7:server/store.js:generic-api-key:85

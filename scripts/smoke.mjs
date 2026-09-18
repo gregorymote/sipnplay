@@ -14,6 +14,11 @@ for (const path of [
     signal: AbortSignal.timeout(30000),
   });
   assert.equal(response.status, 200, path);
+  assert.match(
+    response.headers.get("content-security-policy") || "",
+    /object-src 'none'/,
+  );
+  assert.match(response.headers.get("cache-control") || "", /no-store/);
   const body = await response.json();
   if (path.endsWith("health")) assert.equal(body.ok, true);
   if (path.endsWith("status")) {
@@ -26,7 +31,9 @@ for (const path of [
   }
 }
 for (const path of ["/", "/manage/events", "/leaderboard"]) {
-  const response = await fetch(new URL(path, base));
+  const response = await fetch(new URL(path, base), {
+    signal: AbortSignal.timeout(30000),
+  });
   assert.equal(response.status, 200, path);
   assert.match(await response.text(), /<div id="root">/);
 }

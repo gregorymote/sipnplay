@@ -9,6 +9,7 @@ const app = createApp(db, {
   googleClientId: "",
   bootstrapToken: "",
   production: false,
+  securityHeaders: true,
 });
 const server = createServer(app);
 for (const page of ["about", "privacy", "terms"]) {

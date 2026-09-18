@@ -5,6 +5,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: database-backup
+  cancel-in-progress: false
 jobs:
   backup:
     if: vars.ENABLE_DATABASE_BACKUPS == 'true'
@@ -12,22 +15,25 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Dump PostgreSQL
+      - name: Install backup encryption tool
+        run: sudo apt-get update && sudo apt-get install -y age
+      - name: Stream encrypted PostgreSQL backup
         env:
           PGDATABASE: ${{ secrets.DIRECT_DATABASE_URL }}
-        run: docker run --rm -e PGDATABASE postgres:18-alpine sh -c 'pg_dump --dbname="$PGDATABASE" --format=custom --no-owner --no-acl' > backup.dump
-      - name: Encrypt before upload
-        env:
-          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+          BACKUP_RECIPIENT: ${{ vars.BACKUP_RECIPIENT }}
         run: |
-          test -n "$BACKUP_ENCRYPTION_KEY"
-          openssl enc -aes-256-cbc -salt -pbkdf2 -iter 200000 -in backup.dump -out backup.dump.enc -pass env:BACKUP_ENCRYPTION_KEY
-          rm backup.dump
-      - uses: actions/upload-artifact@v4
+          set -euo pipefail
+          umask 077
+          test -n "$PGDATABASE"
+          test -n "$BACKUP_RECIPIENT"
+          docker run --rm -e PGDATABASE -e PGSSLROOTCERT=system postgres:18-alpine sh -c 'pg_dump --dbname="$PGDATABASE" --format=custom --no-owner --no-acl' | age -r "$BACKUP_RECIPIENT" -o backup.dump.age
+          test -s backup.dump.age
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: postgres-backup-${{ github.run_id }}
-          path: backup.dump.enc
+          path: backup.dump.age
           retention-days: 7
+          if-no-files-found: error
       - name: Remove runner copies
         if: always()
-        run: rm -f backup.dump backup.dump.enc
+        run: rm -f backup.dump.age

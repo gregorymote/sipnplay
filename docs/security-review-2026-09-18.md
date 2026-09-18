@@ -1,5 +1,39 @@
 # Security Review - September 18, 2026
 
+## Follow-up hardening
+
+The runtime and backup database roles have now been provisioned and verified
+against production using certificate-validated TLS. They have no role/database
+creation, table ownership, inherited privileged memberships, or RLS bypass.
+Runtime DDL is denied; backup writes are denied. Vercel's next deployment is
+configured for `sipnplay_runtime`; migrations retain their separate owner login.
+Migration commands reapply grants to newly introduced tables.
+
+An age-encrypted production backup was restored into a network-isolated,
+disposable PostgreSQL 18 container, and counts matched across all 12 tables.
+Only ciphertext was written to a host file; the restore container was removed.
+GitHub has a read-only backup credential and the public encryption recipient,
+not the private recovery identity. Daily seven-day-retention backups are enabled.
+The private identity still needs to be placed in the owner's password manager;
+a local copy alone is not sufficient disaster-recovery key escrow.
+Neon's configured restore-history window is six hours (21,600 seconds); the
+daily encrypted backups provide a separate, longer recovery history.
+
+This follow-up also adds an enforced Content Security Policy, camera/microphone/
+location restrictions, a Google-compatible opener policy, immutable Action SHA
+pins, and six-hourly public health checks. Browser tests run with the same CSP
+and explicitly test that injected inline scripts cannot execute. Account-provider
+MFA, workflow notification preferences, paid branch protections, distributed
+abuse controls, and periodic restore drills remain operator follow-ups. The
+original findings below document the initial review rather than current status.
+
+Follow-up verification: 14 API/database tests and 18 browser tests passed;
+`npm audit` reported zero known vulnerabilities. A Gitleaks scan of committed
+history found only four verified false positives for the public `ownership_v1`
+migration marker. Only those exact historical fingerprints are excluded, and
+the pinned scanner now runs in CI. No scanner can guarantee that history is
+free of every kind of credential.
+
 ## Scope and limitations
 
 Source review, local API and browser regression tests, dependency advisories,

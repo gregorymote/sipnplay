@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { openStore, DEMO_ID, DEMO_SLUG } from "./store.js";
 import { template } from "./template.js";
+import { applyDatabaseGrants } from "./database-grants.js";
 
 export async function migrate(db) {
   await db.transaction(async () => {
@@ -48,6 +49,7 @@ if (
   );
   try {
     await migrate(db);
+    await db.transaction(() => applyDatabaseGrants(db));
     console.log("Database migrations complete.");
   } finally {
     await db.close();

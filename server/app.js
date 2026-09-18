@@ -1,4 +1,5 @@
 import express from "express";
+import deployment from "../vercel.json" with { type: "json" };
 import {
   randomUUID,
   randomBytes,
@@ -171,6 +172,15 @@ export function createApp(db, options = {}) {
   const maxEvents = positive(options.maxEvents ?? process.env.MAX_EVENTS, 20);
   const retentionDays = positive(process.env.RESULT_RETENTION_DAYS, 90);
   app.disable("x-powered-by");
+  if (options.securityHeaders ?? process.env.NODE_ENV === "production") {
+    const headers = deployment.headers.find(
+      (rule) => rule.source === "/(.*)",
+    ).headers;
+    app.use((_req, res, next) => {
+      for (const { key, value } of headers) res.set(key, value);
+      next();
+    });
+  }
   app.use(express.json({ limit: "100kb" }));
   app.use("/api", (req, res, next) => {
     res.set("Cache-Control", "no-store");

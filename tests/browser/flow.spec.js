@@ -163,11 +163,17 @@ test("host configures a wedding and guests complete trivia across devices", asyn
     fullPage: true,
   });
   await page.goto("/admin");
+  const authStatus = await (await page.request.get("/api/auth/status")).json();
   await page.getByLabel("Email address").fill("test@example.com");
   await page
     .getByLabel("Password", { exact: false })
     .fill("wedding-test-password");
-  await page.getByRole("button", { name: "Create operator account" }).click();
+  await page
+    .getByRole("button", {
+      name: authStatus.setup ? "Create operator account" : "Sign in",
+      exact: true,
+    })
+    .click();
   await expect(
     page.getByRole("heading", { name: "Your events" }),
   ).toBeVisible();

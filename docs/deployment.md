@@ -56,20 +56,26 @@ References: [Vercel Vite/API hosting](https://vercel.com/docs/frameworks/fronten
 
 For automated offsite backups:
 
-1. Create a GitHub environment named `backups` with `DIRECT_DATABASE_URL` and a long random `BACKUP_ENCRYPTION_KEY` as secrets. Keep a separate secure copy of the encryption key; losing it makes the backups unusable. Restrict this environment to `main`. Do not require interactive approval if unattended scheduling is desired.
-2. Set repository variable `ENABLE_DATABASE_BACKUPS=true`.
+1. Create a GitHub environment named `backups` with a direct, TLS-verified `DIRECT_DATABASE_URL` for the read-only `sipnplay_backup` role. Restrict this environment to `main`. Do not require interactive approval if unattended scheduling is desired.
+2. Generate an age identity with `age-keygen -o recovery-key.txt` in a private directory. Keep the private identity in a password manager outside GitHub; losing it makes the backups unusable. Set repository variable `BACKUP_RECIPIENT` to its public recipient (`age-keygen -y recovery-key.txt`), and `ENABLE_DATABASE_BACKUPS=true`. Never upload the private identity to GitHub.
 3. Run **Encrypted Database Backup** manually once. It uses PostgreSQL 18's `pg_dump` (compatible with PostgreSQL 17 and 18 servers), encrypts before uploading, and retains encrypted artifacts for seven days. Private account and guest data never appear in a plaintext artifact. Workflow logs and repository access should still be restricted.
 4. Enable GitHub workflow failure notifications and periodically verify the scheduled run actually happens. Schedules may be delayed or disabled by the platform; this is not a guaranteed backup SLA.
 
 Test restoration into a new empty staging database, never over production:
 
 ```sh
-openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in backup.dump.enc -out restore.dump -pass env:BACKUP_ENCRYPTION_KEY
 # Set PGDATABASE to the staging direct connection string in your shell environment.
-pg_restore --no-owner --no-acl --exit-on-error --dbname="$PGDATABASE" restore.dump
+set -o pipefail
+age -d -i recovery-key.txt backup.dump.age | pg_restore --no-owner --no-acl --exit-on-error --dbname="$PGDATABASE"
 ```
 
-Verify event counts, ownership, Google sign-in, and a complete guest game after restoring. Remove plaintext files afterward. Restore the app revision matching the backup before applying newer migrations. Account deletion/result expiry does not erase earlier backups; the seven-day artifact retention is a separate policy. Restore drills currently remain a manual operator check.
+Verify event counts, ownership, Google sign-in, and a complete guest game after restoring. Restore the app revision matching the backup before applying newer migrations. Account deletion/result expiry does not erase earlier backups; the seven-day artifact retention is a separate policy. Local encrypted copies require separate retention management. A production backup was successfully decrypted and restored into a network-isolated PostgreSQL 18 container on September 18, 2026, with all 12 table row counts matching. Repeat drills periodically; a database restore alone does not verify Google login or the full restored application.
+
+### Database roles and monitoring
+
+Production uses `sipnplay_runtime` for pooled app connections and `sipnplay_backup` for read-only direct backup connections. Neither owns tables or has role/database creation or RLS-bypass privileges. `neondb_owner` remains confined to deployment migrations and operator administration. `server/database-grants.js` reapplies table/sequence grants after migrations, including newly introduced tables; it does not grant runtime DDL, TRUNCATE, or migration-history writes. When provisioning another environment, create these SQL roles without privileged memberships, grant CONNECT, revoke PUBLIC CREATE on the app schema, and run the migration command as the schema owner. Never provision the app login through a console option that automatically grants elevated memberships.
+
+The six-hourly Production Health Check validates public routes and authorization boundaries without submitting guest data. Enable GitHub Actions failure notifications for both health and backup workflows, and check them periodically. GitHub scheduling and notifications are not a guaranteed alerting SLA. Required branch protections remain unavailable on the current private-repository plan, and provider MFA/recovery settings still need account-owner verification.
 
 ## Before a real wedding
 
