@@ -15,7 +15,7 @@ jobs:
       - name: Dump PostgreSQL
         env:
           PGDATABASE: ${{ secrets.DIRECT_DATABASE_URL }}
-        run: docker run --rm -e PGDATABASE postgres:17-alpine sh -c 'pg_dump --dbname="$PGDATABASE" --format=custom --no-owner --no-acl' > backup.dump
+        run: docker run --rm -e PGDATABASE postgres:18-alpine sh -c 'pg_dump --dbname="$PGDATABASE" --format=custom --no-owner --no-acl' > backup.dump
       - name: Encrypt before upload
         env:
           BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}

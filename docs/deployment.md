@@ -20,7 +20,7 @@ The import command snapshots SQLite (including committed WAL data), upgrades onl
 
 ## One-time hosted setup
 
-1. Create a Neon project with PostgreSQL 17 in a region close to your Vercel function region. Use a separate project or branch for staging. Never give preview deployments production database credentials.
+1. Create a Neon project with PostgreSQL 17 or 18 in a region close to your Vercel function region. The current hosted project uses PostgreSQL 18. Use a separate project or branch for staging. Never give preview deployments production database credentials.
 2. Create a Vercel project for this repository with Node 24. The checked-in configuration selects Vite and includes the API function. Link it once with the Vercel CLI or dashboard to obtain the project and organization IDs.
 3. Add these **Production** environment variables in Vercel:
    - `DATABASE_URL`: Neon's pooled connection string, with its supplied TLS parameters. Keep this server-only, never `VITE_DATABASE_URL`.
@@ -58,7 +58,7 @@ For automated offsite backups:
 
 1. Create a GitHub environment named `backups` with `DIRECT_DATABASE_URL` and a long random `BACKUP_ENCRYPTION_KEY` as secrets. Keep a separate secure copy of the encryption key; losing it makes the backups unusable. Restrict this environment to `main`. Do not require interactive approval if unattended scheduling is desired.
 2. Set repository variable `ENABLE_DATABASE_BACKUPS=true`.
-3. Run **Encrypted Database Backup** manually once. It uses PostgreSQL 17's `pg_dump`, encrypts before uploading, and retains encrypted artifacts for seven days. Private account and guest data never appear in a plaintext artifact. Workflow logs and repository access should still be restricted.
+3. Run **Encrypted Database Backup** manually once. It uses PostgreSQL 18's `pg_dump` (compatible with PostgreSQL 17 and 18 servers), encrypts before uploading, and retains encrypted artifacts for seven days. Private account and guest data never appear in a plaintext artifact. Workflow logs and repository access should still be restricted.
 4. Enable GitHub workflow failure notifications and periodically verify the scheduled run actually happens. Schedules may be delayed or disabled by the platform; this is not a guaranteed backup SLA.
 
 Test restoration into a new empty staging database, never over production:
