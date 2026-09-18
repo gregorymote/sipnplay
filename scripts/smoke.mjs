@@ -31,6 +31,20 @@ for (const path of ["/", "/manage/events", "/leaderboard"]) {
   assert.match(await response.text(), /<div id="root">/);
 }
 const favicon = await fetch(new URL("/favicon.svg", base));
+const about = await fetch(new URL("/about", base));
+assert.equal(about.status, 200);
+const aboutHtml = await about.text();
+assert.match(aboutHtml, /<h1>About sip &amp; play<\/h1>/);
+assert.match(aboutHtml, /application\/ld\+json/);
+assert.match(aboutHtml, /rel="canonical"/);
+for (const [path, title] of [
+  ["/privacy", "Privacy Policy"],
+  ["/terms", "Terms of Use"],
+]) {
+  const response = await fetch(new URL(path, base));
+  assert.equal(response.status, 200, path);
+  assert.ok((await response.text()).includes(`<h1>${title}</h1>`), path);
+}
 assert.match(favicon.headers.get("content-type"), /image\/svg\+xml/);
 assert.match(await favicon.text(), /<svg/);
 const unauthorized = await fetch(new URL("/api/admin/events", base));

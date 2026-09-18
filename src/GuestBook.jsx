@@ -161,11 +161,17 @@ export function GuestNote({ slug, token, preview = false }) {
                 />
               </label>
               <div className="guest-note-meta">
-                <span>Private to the event host.</span>
+                <span>The host can read and export your note.</span>
                 <span>
                   {message.length}/{GUESTBOOK_MAX_LENGTH}
                 </span>
               </div>
+              <p className="legal-notice">
+                Your note is not posted to the leaderboard.{" "}
+                <a href="/privacy" target="_blank" rel="noopener noreferrer">
+                  Privacy Policy
+                </a>
+              </p>
               <div className="guestbook-actions">
                 <button
                   className="button primary"

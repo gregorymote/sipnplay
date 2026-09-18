@@ -42,7 +42,7 @@ test("simple guest covers use their own colors without changing the accent", asy
   }
 });
 
-test("long custom page text wraps on mobile and demo sharing uses the homepage", async ({
+test("long custom page text wraps on mobile and demo links to About instead of sharing", async ({
   page,
 }) => {
   await page.route("**/api/events/sip-and-play-demo", async (route) => {
@@ -69,12 +69,10 @@ test("long custom page text wraps on mobile and demo sharing uses the homepage",
     path: "test-results/custom-copy-mobile.png",
     fullPage: true,
   });
-  await page.getByRole("button", { name: "Share event", exact: true }).click();
-  await expect(page.getByLabel("Guest link", { exact: true })).toHaveValue(
-    "http://127.0.0.1:5174/",
-  );
-  await expect(page.getByRole("link", { name: "Download QR" })).toHaveAttribute(
-    "href",
-    /^data:image\/png/,
-  );
+  await expect(
+    page.getByRole("button", { name: "Share event", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("link", { name: "About", exact: true }),
+  ).toHaveAttribute("href", "/about");
 });

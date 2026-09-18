@@ -28,6 +28,7 @@ New events ask for an event title and each partner's name separately. The 10 sta
 ## Routes
 
 - `/`: public, playable demo; no directory of real weddings.
+- `/about`: crawlable HTML about wedding trivia and guest books, with links to the demo and host workspace.
 - `/leaderboard`, `/play`, `/results`: demo views; scores remain private to the current browser.
 - `/e/:slug`: a specific wedding's welcome page, including for returning players.
 - `/e/:slug/leaderboard`, `/e/:slug/play`, `/e/:slug/results`: route-driven guest views with refresh and browser back/forward support. Play/results routes require the current browser's attempt; finished players cannot restart through `/play`.
@@ -47,7 +48,7 @@ Opening a protected editor link while signed out preserves the destination after
 - Between 1 and 50 multiple-choice questions, editable answers and order.
 - Event name, date, venue, welcome and closing messages.
 - Advanced page text in Event details: eight event-specific fields for the header tagline, cover and introduction captions, introduction and join headings, closed-event heading/message, and footer. Blank overrides use the original wording; each field has a reset control. Older custom field labels and button text remain compatible but are no longer exposed as editor settings.
-- Guests can share their event from the header, copy its link, or download a black-on-white QR code. The public demo shares the homepage and never includes a player's attempt token.
+- Guests can share their event from the header, copy its link, or download a black-on-white QR code. The public demo has an About link instead of a share control and labels its start actions as a demo.
 - Three visual styles and custom accent colors. Covers offer a curated photo or an independently chosen background color with optional botanical, wedding-ring, champagne, or border line art. Cover text and artwork automatically use contrasting ink (at least 4.5:1 contrast). Earlier preset covers remain compatible. No image uploads or new external image URLs; existing custom URLs are preserved until replaced.
 - Private full-page preview from the editor includes unsaved changes and a local practice game. Preview does not publish the event, create attempts, save guest tokens, or lock questions. Closing preview preserves unsaved edits and discards practice results.
 - Draft, live, and ended states; duplicate events to reuse a setup.

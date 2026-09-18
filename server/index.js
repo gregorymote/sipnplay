@@ -20,10 +20,21 @@ if (process.env.NODE_ENV !== "production") {
     server: { middlewareMode: true, hmr: { server } },
     appType: "spa",
   });
+  for (const page of ["about", "privacy", "terms"]) {
+    app.get([`/${page}`, `/${page}/`], (req, _res, next) => {
+      req.url = `/${page}.html`;
+      next();
+    });
+  }
   app.use(vite.middlewares);
 } else {
   const { default: express } = await import("express");
   const { resolve } = await import("node:path");
+  for (const page of ["about", "privacy", "terms"]) {
+    app.get([`/${page}`, `/${page}/`], (_req, res) =>
+      res.sendFile(resolve(`dist/${page}.html`)),
+    );
+  }
   app.use(express.static("dist"));
   app.get("/{*path}", (_req, res) => res.sendFile(resolve("dist/index.html")));
 }

@@ -1,0 +1,140 @@
+@import "./styles.css";
+
+.skip-link {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  transform: translateY(-150%);
+  background: white;
+  padding: 12px;
+  z-index: 10;
+}
+.skip-link:focus {
+  transform: none;
+}
+.about-nav,
+.about-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 24px 6%;
+  border-bottom: 1px solid var(--line);
+}
+.about-nav nav,
+.about-links {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 24px;
+  font-size: 13px;
+}
+.about-nav a:hover,
+.about-footer a:hover {
+  text-decoration: underline;
+}
+.about-intro,
+.about-copy,
+.about-photo {
+  width: min(100% - 48px, 740px);
+  margin: 0 auto;
+}
+.about-intro {
+  padding: 56px 0 36px;
+}
+.about-intro h1 {
+  font-family: var(--serif);
+  font-size: 54px;
+  font-weight: 400;
+  line-height: 1.1;
+  margin: 0 0 20px;
+}
+.about-page p {
+  line-height: 1.8;
+  font-size: 16px;
+}
+.about-intro .about-deck {
+  font-size: 21px;
+  line-height: 1.4;
+}
+.about-photo img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.about-copy section {
+  padding: 36px 0;
+  border-bottom: 1px solid var(--line);
+}
+.about-copy h2 {
+  font-family: var(--serif);
+  font-size: 32px;
+  font-weight: 400;
+  line-height: 1.2;
+  margin: 0 0 20px;
+}
+.about-copy p:last-child {
+  margin-bottom: 0;
+}
+.about-questions details {
+  padding: 18px 0;
+  border-bottom: 1px solid var(--line);
+}
+.about-questions details:last-child {
+  border: 0;
+}
+.about-questions summary {
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.6;
+  cursor: pointer;
+}
+.about-copy .about-next {
+  border: 0;
+  padding: 48px 0 64px;
+}
+.about-links {
+  margin-top: 24px;
+}
+.about-footer {
+  border-top: 1px solid var(--line);
+  border-bottom: 0;
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+.legal-page .about-copy {
+  padding-bottom: 48px;
+}
+.legal-page .about-copy p + p {
+  margin-top: 16px;
+}
+.legal-page ul {
+  padding-left: 22px;
+  font-size: 16px;
+  line-height: 1.8;
+}
+.legal-page li + li {
+  margin-top: 12px;
+}
+.legal-page .about-copy a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+@media (max-width: 700px) {
+  .about-nav {
+    padding: 20px 24px;
+    flex-wrap: wrap;
+  }
+  .about-nav nav {
+    gap: 20px;
+  }
+  .about-intro {
+    padding-top: 36px;
+  }
+  .about-intro h1 {
+    font-size: 40px;
+  }
+  .about-copy h2 {
+    font-size: 28px;
+  }
+}

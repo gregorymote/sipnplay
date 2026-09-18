@@ -90,7 +90,7 @@ test("private preview includes unsaved edits and plays without persisting attemp
     page.getByRole("button", { name: "Preview", exact: true }),
   ).toBeFocused();
   await expect(
-    page.getByRole("button", { name: "Save changes" }),
+    page.getByRole("button", { name: "Save", exact: true }),
   ).toBeEnabled();
   await page.getByRole("button", { name: /Questions\s*2/ }).click();
   await expect(

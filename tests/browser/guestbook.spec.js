@@ -46,9 +46,9 @@ test("optional guest notes persist privately and hosts can download and delete t
     );
     await expect(toggle).not.toBeChecked();
     await toggle.check();
-    await page.getByRole("button", { name: "Save changes" }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(
-      page.getByRole("button", { name: "Save changes" }),
+      page.getByRole("button", { name: "Save", exact: true }),
     ).toBeDisabled();
     await page.reload();
     await expect(toggle).toBeChecked();

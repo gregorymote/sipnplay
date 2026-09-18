@@ -1,0 +1,12 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /manage
+Disallow: /admin
+Disallow: /operator
+Disallow: /e/
+Disallow: /play
+Disallow: /results
+Disallow: /leaderboard
+
+Sitemap: https://sipnplay-lake.vercel.app/sitemap.xml

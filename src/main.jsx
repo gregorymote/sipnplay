@@ -68,6 +68,31 @@ const dateLabel = (date) =>
       })
     : "Date to be announced";
 const eventUrl = (slug) => `${window.location.origin}/e/${slug}`;
+function LegalLinks() {
+  return (
+    <nav className="legal-links" aria-label="Legal">
+      <a href="/privacy">Privacy</a>
+      <a href="/terms">Terms</a>
+    </nav>
+  );
+}
+function LegalNotice({ host = false }) {
+  return (
+    <p className="legal-notice">
+      {host
+        ? "By signing in, you agree to our "
+        : "By playing, you agree to our "}
+      <a href="/terms" target="_blank" rel="noopener noreferrer">
+        Terms
+      </a>
+      .{" Read our "}
+      <a href="/privacy" target="_blank" rel="noopener noreferrer">
+        Privacy Policy
+      </a>
+      .
+    </p>
+  );
+}
 function accentText(hex) {
   const rgb = [1, 3, 5]
     .map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
@@ -601,7 +626,12 @@ function Guest({ slug: suppliedSlug, previewEvent, routeView = "welcome" }) {
         <Brand />
         <span className="nav-note">{copy.navTagline}</span>
         <div className="guest-nav-actions">
-          {!previewEvent && (
+          {!previewEvent && event.isDemo && (
+            <a className="text-button" href="/about">
+              About
+            </a>
+          )}
+          {!previewEvent && !event.isDemo && (
             <IconButton title="Share event" onClick={() => setSharing(true)}>
               <Share2 size={19} />
             </IconButton>
@@ -630,9 +660,9 @@ function Guest({ slug: suppliedSlug, previewEvent, routeView = "welcome" }) {
       {event.isDemo && (
         <div className="demo-banner">
           <span>
-            <strong>Sample wedding</strong>
+            <strong>Demo wedding</strong>
             <span className="demo-description">
-              Meet our fictional couple. Play for fun.
+              A fictional couple. Try the trivia for yourself.
             </span>
           </span>
           <a href="/manage">
@@ -665,7 +695,9 @@ function Guest({ slug: suppliedSlug, previewEvent, routeView = "welcome" }) {
               ? "View leaderboard"
               : attempt
                 ? "Continue playing"
-                : "Play now"}
+                : event.isDemo
+                  ? "Try demo now"
+                  : "Play now"}
             {!attempt && event.status !== "closed" ? (
               <ArrowDown size={16} />
             ) : (
@@ -779,7 +811,9 @@ function Guest({ slug: suppliedSlug, previewEvent, routeView = "welcome" }) {
                   ? copy.closedTitle
                   : attempt
                     ? `Welcome back, ${attempt.name}.`
-                    : copy.joinTitle}
+                    : event.isDemo
+                      ? "Try the wedding trivia demo"
+                      : copy.joinTitle}
               </h3>
               {event.status === "closed" ? (
                 <>
@@ -835,6 +869,7 @@ function Guest({ slug: suppliedSlug, previewEvent, routeView = "welcome" }) {
                     />
                   </Field>
                   <ErrorMessage error={error} />
+                  <LegalNotice />
                   <button
                     className="button primary full"
                     disabled={busy || !name.trim()}
@@ -843,7 +878,8 @@ function Guest({ slug: suppliedSlug, previewEvent, routeView = "welcome" }) {
                       <LoaderCircle className="spin" size={18} />
                     ) : (
                       <>
-                        {copy.playLabel} <ArrowRight size={18} />
+                        {event.isDemo ? "Try demo" : copy.playLabel}{" "}
+                        <ArrowRight size={18} />
                       </>
                     )}
                   </button>
@@ -1012,6 +1048,9 @@ function Guest({ slug: suppliedSlug, previewEvent, routeView = "welcome" }) {
           </a>
         </span>
       </footer>
+      <div className="guest-legal">
+        <LegalLinks />
+      </div>
       {reporting && (
         <ReportEvent slug={slug} onClose={() => setReporting(false)} />
       )}
@@ -1110,6 +1149,7 @@ function Login({ setup, onLogin, googleClientId, bootstrapTokenRequired }) {
             ? "Create your operator account to bring your celebrations together."
             : "Your events, your guests, your little moments of joy."}
         </p>
+        <LegalNotice host />
         {googleClientId && (
           <>
             <GoogleSignIn clientId={googleClientId} onSuccess={onLogin} />
@@ -1167,7 +1207,9 @@ function Login({ setup, onLogin, googleClientId, bootstrapTokenRequired }) {
           </button>
         </form>
       </main>
-      <footer>Beautiful celebrations. A little friendly competition.</footer>
+      <footer>
+        <LegalLinks />
+      </footer>
     </div>
   );
 }
@@ -1731,7 +1773,7 @@ function Editor({ id, onBack, onOpen, tab, onTab, dirtyRef }) {
             onClick={() => save()}
           >
             <Save size={16} />
-            {busy ? "Saving..." : "Save changes"}
+            {busy ? "Saving..." : "Save"}
           </button>
         </div>
       </div>
@@ -2338,7 +2380,9 @@ function ManageWorkspace({ section = "events" }) {
             <Dashboard onOpen={setActiveId} />
           )}
         </main>
-        <footer className="admin-footer">A little play goes a long way.</footer>
+        <footer className="admin-footer">
+          <LegalLinks />
+        </footer>
       </div>
     </div>
   );

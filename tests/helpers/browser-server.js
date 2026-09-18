@@ -11,6 +11,11 @@ const app = createApp(db, {
   production: false,
 });
 const server = createServer(app);
+for (const page of ["about", "privacy", "terms"]) {
+  app.get([`/${page}`, `/${page}/`], (_req, res) =>
+    res.sendFile(resolve(`dist/${page}.html`)),
+  );
+}
 app.use(express.static("dist"));
 app.get("/{*path}", (_req, res) => res.sendFile(resolve("dist/index.html")));
 server.listen(5174, "127.0.0.1");

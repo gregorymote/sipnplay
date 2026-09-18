@@ -8,7 +8,7 @@ test("sample leaderboard combines fictional players with only this visitor and s
   await page.goto("/");
   await page
     .getByRole("navigation", { name: "Quick start" })
-    .getByRole("button", { name: "Play now" })
+    .getByRole("button", { name: "Try demo now" })
     .click();
   await expect(page.getByLabel("Your name", { exact: true })).toBeFocused();
   let leaderboardRequests = 0;
@@ -36,7 +36,7 @@ test("sample leaderboard combines fictional players with only this visitor and s
   await page.goForward();
   await expect(page).toHaveURL("/");
   await page.getByLabel("Your name").fill("Private sample player");
-  await page.getByRole("button", { name: "Let's play" }).click();
+  await page.getByRole("button", { name: "Try demo", exact: true }).click();
   for (let i = 0; i < 10; i++) {
     await expect(page.locator(".play-top")).toContainText(
       `QUESTION ${String(i + 1).padStart(2, "0")}`,
@@ -80,7 +80,9 @@ test("sample leaderboard combines fictional players with only this visitor and s
     page.getByRole("heading", { name: "Emma & James" }),
   ).toBeVisible();
   await expect(page.getByLabel("Your name", { exact: true })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Let's play" })).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Try demo", exact: true }),
+  ).toHaveCount(0);
   await page
     .getByRole("navigation", { name: "Quick start" })
     .getByRole("button", { name: "View leaderboard", exact: true })
@@ -137,7 +139,7 @@ test("host configures a wedding and guests complete trivia across devices", asyn
   page.on("pageerror", (error) => errors.push(error.message));
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto("/");
-  await expect(page.getByText("Sample wedding", { exact: true })).toBeVisible();
+  await expect(page.getByText("Demo wedding", { exact: true })).toBeVisible();
   await expect(
     page.getByRole("heading", { name: "Emma & James" }),
   ).toBeVisible();
@@ -268,7 +270,7 @@ test("host configures a wedding and guests complete trivia across devices", asyn
   await expect(
     page.getByRole("radio", { name: "Wedding rings", exact: true }),
   ).toBeChecked();
-  await page.getByRole("button", { name: "Save changes" }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText("Changes saved.", { exact: true })).toBeVisible();
   const brandingUrl = page.url();
   await page.reload();

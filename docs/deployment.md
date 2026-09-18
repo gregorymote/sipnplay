@@ -74,11 +74,12 @@ Verify event counts, ownership, Google sign-in, and a complete guest game after 
 ## Before a real wedding
 
 - Confirm the final public domain and generate fresh QR codes from that domain.
+- When changing the public domain, update the canonical/social URLs in `about.html` and the URLs in `public/sitemap.xml` and `public/robots.txt`. The About page is a separate Vite HTML entry served at `/about`, including before JavaScript runs.
 - Exercise real Google signup/sign-in and two-account isolation on the hosted service.
 - Test guest play, resume, results, leaderboard, and deep-link refresh on mobile devices.
 - Load-test the expected guest burst in staging; local concurrency tests are not a hosted capacity guarantee.
 - Complete a backup/restore drill and configure external uptime checks and failure notifications. Avoid frequent database health checks that keep a free Neon instance awake unnecessarily.
-- Publish an accurate privacy notice, terms, support contact, and retention information.
+- Complete the outstanding items for `/privacy` and `/terms`: follow [the legal launch checklist](legal-launch.md), supply a monitored support contact, confirm operator disclosures, and verify production retention. Visible draft notices and placeholders were removed at the owner's request; the missing privacy contact remains explicitly acknowledged on the Privacy page.
 - Review the public-unlisted nature of event links and the limits of browser-based guest identity with hosts.
 - Confirm Vercel Hobby eligibility and sufficient quota headroom for the event.
 
