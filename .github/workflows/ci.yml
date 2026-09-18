@@ -62,6 +62,27 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - name: Verify Vercel project access
+        run: |
+          node --input-type=module <<'NODE'
+          const { VERCEL_TOKEN, VERCEL_PROJECT_ID, VERCEL_ORG_ID } = process.env;
+          const url = new URL(`https://api.vercel.com/v9/projects/${encodeURIComponent(VERCEL_PROJECT_ID)}`);
+          url.searchParams.set('teamId', VERCEL_ORG_ID);
+          const response = await fetch(url, {
+            headers: { Authorization: `Bearer ${VERCEL_TOKEN}` },
+            signal: AbortSignal.timeout(30000),
+          });
+          if (!response.ok) {
+            throw new Error(`Vercel project access failed (HTTP ${response.status}). Check token scope and the project/team ID secrets.`);
+          }
+          const project = await response.json();
+          if (project.id !== VERCEL_PROJECT_ID || project.accountId !== VERCEL_ORG_ID) {
+            throw new Error('Vercel project/team IDs do not match the deployment configuration.');
+          }
+          console.log('Vercel deployment token can access the intended project.');
+          NODE
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
       - name: Pull production configuration
         run: npx --yes vercel@59.23.2 pull --yes --environment=production --token="$VERCEL_TOKEN"
         env:
