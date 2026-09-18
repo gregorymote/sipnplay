@@ -73,6 +73,8 @@ test("Google host signup, account confirmation, and deletion UI", async ({
       .poll(async () => {
         const button = await googleButton.boundingBox();
         const input = await page.getByLabel("Email address").boundingBox();
+        // ResizeObserver can replace Google's button between measurements.
+        if (!button || !input) return Infinity;
         return (
           Math.abs(button.width - input.width) + Math.abs(button.x - input.x)
         );
