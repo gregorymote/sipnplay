@@ -5,8 +5,8 @@
 The runtime and backup database roles have now been provisioned and verified
 against production using certificate-validated TLS. They have no role/database
 creation, table ownership, inherited privileged memberships, or RLS bypass.
-Runtime DDL is denied; backup writes are denied. Vercel's next deployment is
-configured for `sipnplay_runtime`; migrations retain their separate owner login.
+Runtime DDL is denied; backup writes are denied. Vercel now serves production
+using `sipnplay_runtime`; migrations retain their separate owner login.
 Migration commands reapply grants to newly introduced tables.
 
 An age-encrypted production backup was restored into a network-isolated,
@@ -33,6 +33,14 @@ history found only four verified false positives for the public `ownership_v1`
 migration marker. Only those exact historical fingerprints are excluded, and
 the pinned scanner now runs in CI. No scanner can guarantee that history is
 free of every kind of credential.
+
+Production rollout passed CI and smoke checks (run `35398231836`). A fresh
+live health request was observed executing as `sipnplay_runtime`. Google's
+client library and sign-in frame loaded under the enforced CSP with no policy
+violations; its nonce cookie was Secure, HttpOnly, and SameSite=Strict. A real
+Google account sign-in still merits an owner smoke test. The first GitHub backup
+run (`35397855745`) succeeded and its downloaded artifact decrypted with the
+local recovery identity. The first health-check run (`35399009018`) also passed.
 
 ## Scope and limitations
 
