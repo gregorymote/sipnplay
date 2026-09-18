@@ -96,10 +96,11 @@
         <section>
           <h2>Who can see it</h2>
           <p>
-            Event links are unlisted, not password-protected. Anyone with a
-            published event link can see its guest-facing content, play, and
-            view leaderboard names and scores. Share links and event details
-            accordingly.
+            Event links are unlisted. Hosts can optionally require a guest
+            passcode. Without a passcode, anyone with a published event link can
+            see its guest-facing content, play, and view leaderboard names and
+            scores. Invited guests can still copy or forward content. Share
+            links, passcodes, and event details accordingly.
           </p>
           <p>
             Guest-book notes are not posted to the leaderboard. Hosts can read,
@@ -125,11 +126,14 @@
         <section>
           <h2>Cookies and browser storage</h2>
           <p>
-            We use a host session cookie lasting up to seven days and a
-            short-lived Google sign-in security cookie lasting up to ten
-            minutes. Signing out clears the host session cookie. Your browser
-            also stores a guest attempt token so you can return to your game;
-            that token can remain until you clear your browser's site data.
+            For passcode-protected events, we use an event access cookie lasting
+            up to seven days. Changing the passcode revokes prior access. We
+            store passcodes as salted hashes, not readable text. We use a host
+            session cookie lasting up to seven days and a short-lived Google
+            sign-in security cookie lasting up to ten minutes. Signing out
+            clears the host session cookie. Your browser also stores a guest
+            attempt token so you can return to your game; that token can remain
+            until you clear your browser's site data.
           </p>
           <p>
             Google's sign-in component communicates with Google and may use its

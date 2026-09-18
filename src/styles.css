@@ -352,6 +352,30 @@ input[type="date"]::-webkit-datetime-edit {
 }
 
 /* Guest experience */
+.guest-access {
+  width: min(100% - 48px, 420px);
+  margin: 0 auto;
+  padding: 40px 0;
+}
+.guest-access > .brand {
+  display: block;
+  margin-bottom: 64px;
+}
+.guest-access h1 {
+  font-size: 42px;
+  margin: 20px 0;
+}
+.guest-access > p {
+  margin-bottom: 28px;
+}
+.guest-access .legal-links {
+  margin-top: 32px;
+}
+.event-settings .access-warning {
+  font-size: 12px;
+  line-height: 1.7;
+  margin: 20px 0;
+}
 .guest {
   min-height: 100vh;
   display: flex;

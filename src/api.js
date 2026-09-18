@@ -8,6 +8,7 @@ export async function api(path, options = {}) {
   if (!response.ok)
     throw Object.assign(new Error(result.error || "Something went wrong."), {
       status: response.status,
+      code: result.code,
     });
   return result;
 }

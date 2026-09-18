@@ -12,6 +12,7 @@ import {
 import { createRoot } from "react-dom/client";
 import QuestionHeading from "./QuestionHeading.jsx";
 import GoogleSignIn from "./GoogleSignIn.jsx";
+import GuestAccess from "./GuestAccess.jsx";
 import { AccountSettings, OperatorSettings } from "./HostSettings.jsx";
 import { api } from "./api.js";
 import { eventCopy, editableCopyFields } from "../shared/event-copy.js";
@@ -604,6 +605,8 @@ function Guest({ slug: suppliedSlug, previewEvent, routeView = "welcome" }) {
       ? demoLeaderboard(event.count, attempt)
       : undefined;
   if (loading) return <Busy />;
+  if (error?.code === "EVENT_PASSCODE_REQUIRED")
+    return <GuestAccess slug={slug} />;
   if (!event)
     return (
       <div className="not-found">
@@ -1571,7 +1574,13 @@ function Editor({ id, onBack, onOpen, tab, onTab, dirtyRef }) {
   const [notice, setNotice] = useState("");
   const [share, setShare] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const dirty = event && saved !== JSON.stringify(event);
+  const [passcodeChange, setPasscodeChange] = useState(undefined);
+  const passcodeEnabled =
+    passcodeChange === undefined
+      ? Boolean(event?.passcodeEnabled)
+      : passcodeChange !== null;
+  const dirty =
+    event && (saved !== JSON.stringify(event) || passcodeChange !== undefined);
   useEffect(() => {
     dirtyRef.current = Boolean(dirty);
     return () => {
@@ -1597,6 +1606,7 @@ function Editor({ id, onBack, onOpen, tab, onTab, dirtyRef }) {
       .then((e) => {
         setEvent(e);
         setSaved(JSON.stringify(e));
+        setPasscodeChange(undefined);
       })
       .catch(setError);
   }, [id]);
@@ -1651,10 +1661,11 @@ function Editor({ id, onBack, onOpen, tab, onTab, dirtyRef }) {
     try {
       const e = await api(`/admin/events/${id}`, {
         method: "PUT",
-        body: { config: event.config, status },
+        body: { config: event.config, status, guestPasscode: passcodeChange },
       });
       setEvent(e);
       setSaved(JSON.stringify(e));
+      setPasscodeChange(undefined);
       setNotice(
         status === "live" && event.status !== "live"
           ? "Your event is live and ready for guests."
@@ -1917,6 +1928,52 @@ function Editor({ id, onBack, onOpen, tab, onTab, dirtyRef }) {
             <section>
               <span className="eyebrow">OPEN THE DOORS</span>
               <h2>Guest access</h2>
+              <label className="guestbook-setting">
+                <input
+                  type="checkbox"
+                  checked={passcodeEnabled}
+                  onChange={(e) =>
+                    setPasscodeChange(e.target.checked ? "" : null)
+                  }
+                />
+                <span>
+                  <strong>Require a guest passcode</strong>
+                  <small>Protect the event and leaderboard.</small>
+                </span>
+              </label>
+              {passcodeEnabled && (
+                <Field
+                  label={
+                    event.passcodeEnabled
+                      ? "New guest passcode"
+                      : "Guest passcode"
+                  }
+                  hint={
+                    event.passcodeEnabled
+                      ? "Leave blank to keep the current passcode. Changing it signs guests out of the event."
+                      : "Use 8 or more characters. Share it separately from your event link."
+                  }
+                >
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    minLength={8}
+                    maxLength={128}
+                    value={passcodeChange || ""}
+                    onChange={(e) =>
+                      setPasscodeChange(
+                        e.target.value ||
+                          (event.passcodeEnabled ? undefined : ""),
+                      )
+                    }
+                  />
+                </Field>
+              )}
+              <p className="access-warning">
+                {passcodeEnabled
+                  ? "Guests need the link and passcode. Anyone you invite can still copy or share the content."
+                  : "Anyone with the published link can see event details, play through the questions, and view names and scores. Avoid sensitive personal information."}
+              </p>
               <p>
                 {event.status === "draft"
                   ? "Your event is private until you publish it."

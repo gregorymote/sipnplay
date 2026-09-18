@@ -1,9 +1,20 @@
 import express from "express";
-import { randomUUID, createHash, timingSafeEqual } from "node:crypto";
+import {
+  randomUUID,
+  randomBytes,
+  createHash,
+  timingSafeEqual,
+} from "node:crypto";
 import { isIP } from "node:net";
 import { template } from "./template.js";
 import { DEMO_ID, pruneDemoAttempts, atomicRoute } from "./store.js";
 import { createAuth } from "./auth.js";
+import {
+  managedEvent,
+  encodePasscode,
+  requireEventAccess,
+  unlockEvent,
+} from "./event-access.js";
 import { eventCopyFields } from "../shared/event-copy.js";
 import { covers, artworkOptions } from "../shared/covers.js";
 import {
@@ -163,6 +174,7 @@ export function createApp(db, options = {}) {
   app.use(express.json({ limit: "100kb" }));
   app.use("/api", (req, res, next) => {
     res.set("Cache-Control", "no-store");
+    res.set("X-Robots-Tag", "noindex, nofollow, noarchive");
     res.set("X-Content-Type-Options", "nosniff");
     if (!["GET", "HEAD"].includes(req.method)) {
       const origin = req.get("origin");
@@ -241,7 +253,8 @@ export function createApp(db, options = {}) {
     if (!row) throw fail(404, "This event could not be found.");
     return { ...row, config: JSON.parse(row.config) };
   };
-  const publicEvent = async (slug) => {
+  const publicEvent = async (req, unlocking = false) => {
+    const slug = req.params.slug;
     const event = await eventBy("slug", slug);
     if (
       event.id !== DEMO_ID &&
@@ -252,6 +265,7 @@ export function createApp(db, options = {}) {
       throw fail(404, "This event could not be found.");
     if (event.status === "draft")
       throw fail(404, "This event is not open yet.");
+    if (!unlocking) await requireEventAccess(db, req, event);
     return event;
   };
   const stats = async (id) =>
@@ -330,20 +344,43 @@ export function createApp(db, options = {}) {
   });
   auth.routes(app, rateLimit);
 
-  app.get("/api/events/:slug", async (req, res) => {
-    const event = await publicEvent(req.params.slug);
-    const { questions, ...config } = event.config;
-    res.json({
-      id: event.id,
-      slug: event.slug,
-      status: event.status,
-      ...config,
-      count: questions.length,
-      isDemo: event.id === DEMO_ID,
-    });
-  });
+  app.post(
+    "/api/events/:slug/unlock",
+    rateLimit("guest-passcode", 60),
+    atomicRoute(
+      db,
+      async (req, res) => {
+        const event = await publicEvent(req, true);
+        await unlockEvent(
+          db,
+          req,
+          res,
+          event,
+          options.production ?? process.env.NODE_ENV === "production",
+        );
+      },
+      mutationKeys,
+    ),
+  );
+
+  app.get(
+    "/api/events/:slug",
+    rateLimit("event-lookup", 1200),
+    async (req, res) => {
+      const event = await publicEvent(req);
+      const { questions, ...config } = event.config;
+      res.json({
+        id: event.id,
+        slug: event.slug,
+        status: event.status,
+        ...config,
+        count: questions.length,
+        isDemo: event.id === DEMO_ID,
+      });
+    },
+  );
   app.get("/api/events/:slug/leaderboard", async (req, res) => {
-    const event = await publicEvent(req.params.slug);
+    const event = await publicEvent(req);
     if (event.id === DEMO_ID)
       throw fail(404, "The demo does not have a shared leaderboard.");
     res.json({
@@ -358,7 +395,7 @@ export function createApp(db, options = {}) {
     atomicRoute(
       db,
       async (req, res) => {
-        const event = await publicEvent(req.params.slug);
+        const event = await publicEvent(req);
         if (event.status !== "live")
           throw fail(
             409,
@@ -403,7 +440,7 @@ export function createApp(db, options = {}) {
     ),
   );
   app.get("/api/events/:slug/attempt", async (req, res) => {
-    const event = await publicEvent(req.params.slug);
+    const event = await publicEvent(req);
     res.json(progress(await attemptFor(req, event), event));
   });
   app.post(
@@ -411,7 +448,7 @@ export function createApp(db, options = {}) {
     atomicRoute(
       db,
       async (req, res) => {
-        const event = await publicEvent(req.params.slug);
+        const event = await publicEvent(req);
         if (event.status !== "live")
           throw fail(
             409,
@@ -454,7 +491,7 @@ export function createApp(db, options = {}) {
 
   app.use("/api/admin", auth.requireUser);
   async function completedGuest(req) {
-    const event = await publicEvent(req.params.slug);
+    const event = await publicEvent(req);
     if (event.id === DEMO_ID)
       throw fail(404, "The demo does not have a guest book.");
     const attempt = await attemptFor(req, event);
@@ -569,7 +606,7 @@ export function createApp(db, options = {}) {
             )
             .all(req.user.id, DEMO_ID)
         ).map(async (e) => ({
-          ...e,
+          ...managedEvent(e),
           config: JSON.parse(e.config),
           ...(await stats(e.id)),
         })),
@@ -593,7 +630,7 @@ export function createApp(db, options = {}) {
             .replace(/[^a-z0-9]+/g, "-")
             .replace(/^-|-$/g, "")
             .slice(0, 55) || "wedding";
-        const slug = `${stem}-${id.slice(0, 6)}`;
+        const slug = `${stem}-${randomBytes(16).toString("hex")}`;
         const config = {
           ...starter,
           name,
@@ -625,7 +662,7 @@ export function createApp(db, options = {}) {
   );
   app.get("/api/admin/events/:id", async (req, res) => {
     const event = await ownedEvent(req);
-    res.json({ ...event, ...(await stats(event.id)) });
+    res.json({ ...managedEvent(event), ...(await stats(event.id)) });
   });
   app.put(
     "/api/admin/events/:id",
@@ -656,13 +693,22 @@ export function createApp(db, options = {}) {
         }
         const closedAt =
           status === "closed" ? event.closed_at || Date.now() : null;
+        if (req.body.guestPasscode !== undefined) {
+          event.passcode_hash = await encodePasscode(req.body.guestPasscode);
+          await db
+            .prepare("UPDATE events SET passcode_hash = $1 WHERE id = $2")
+            .run(event.passcode_hash, event.id);
+          await db
+            .prepare("DELETE FROM event_access_sessions WHERE event_id = $1")
+            .run(event.id);
+        }
         await db
           .prepare(
             "UPDATE events SET config = $1, status = $2, closed_at = $3 WHERE id = $4 AND owner_id = $5",
           )
           .run(JSON.stringify(config), status, closedAt, event.id, req.user.id);
         res.json({
-          ...event,
+          ...managedEvent(event),
           config,
           status,
           closed_at: closedAt,
@@ -687,15 +733,16 @@ export function createApp(db, options = {}) {
         };
         await db
           .prepare(
-            "INSERT INTO events (id, slug, status, config, owner_id, retention_days) VALUES ($1, $2, $3, $4, $5, $6)",
+            "INSERT INTO events (id, slug, status, config, owner_id, retention_days, passcode_hash) VALUES ($1, $2, $3, $4, $5, $6, $7)",
           )
           .run(
             id,
-            `${event.slug.slice(0, 55)}-${id.slice(0, 6)}`,
+            `${event.slug.slice(0, 55)}-${randomBytes(16).toString("hex")}`,
             "draft",
             JSON.stringify(config),
             req.user.id,
             retentionDays,
+            event.passcode_hash,
           );
         res.status(201).json({ id });
       },
@@ -749,7 +796,7 @@ export function createApp(db, options = {}) {
     atomicRoute(
       db,
       async (req, res) => {
-        const event = await publicEvent(req.params.slug);
+        const event = await publicEvent(req);
         if (event.id === DEMO_ID)
           throw fail(400, "The demo cannot be reported.");
         const reason = clean(req.body.reason, 500, "Report details");
@@ -837,8 +884,10 @@ export function createApp(db, options = {}) {
   );
   app.use("/api", (_req, _res, next) => next(fail(404, "Not found.")));
   app.use((err, _req, res, _next) => {
-    if (!err.status || err.status >= 500) console.error(err);
+    if (!err.status || err.status >= 500)
+      console.error("Request failed", { name: err.name, code: err.code });
     res.status(err.status || 500).json({
+      ...(err.code === "EVENT_PASSCODE_REQUIRED" ? { code: err.code } : {}),
       error:
         err.status && err.status < 500
           ? err.message

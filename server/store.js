@@ -137,6 +137,9 @@ export function atomicRoute(db, handler, keys = () => []) {
 
 export async function pruneDemoAttempts(db) {
   await db
+    .prepare("DELETE FROM event_access_sessions WHERE expires <= $1")
+    .run(Date.now());
+  await db
     .prepare(
       "DELETE FROM attempts WHERE event_id = $1 AND created <= CURRENT_TIMESTAMP - INTERVAL '24 hours'",
     )
