@@ -467,7 +467,10 @@ function Guest({ slug: suppliedSlug, previewEvent, routeView = "welcome" }) {
     }
   }, [loading, event, attempt, view, previewEvent]);
   useEffect(() => {
-    if (event) document.title = `${event.name} | Sip & Play`;
+    if (event)
+      document.title = event.isDemo
+        ? "sip & play | Wedding trivia for cocktail hour"
+        : `${event.name} | Sip & Play`;
   }, [event]);
   useEffect(() => {
     if (view === "question")
@@ -614,6 +617,20 @@ function Guest({ slug: suppliedSlug, previewEvent, routeView = "welcome" }) {
         </a>
       </div>
     );
+  function showDemo() {
+    nameInput.current?.focus({ preventScroll: true });
+    joinSection.current?.scrollIntoView({
+      block: "start",
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? "instant"
+        : "smooth",
+    });
+  }
+  function startPlaying() {
+    if (event.status === "closed" || attempt?.completed) setView("leaderboard");
+    else if (attempt) setView("question");
+    else showDemo();
+  }
   return (
     <div
       className={`guest theme-${event.theme}`}
@@ -624,7 +641,7 @@ function Guest({ slug: suppliedSlug, previewEvent, routeView = "welcome" }) {
     >
       <header className="guest-nav">
         <Brand />
-        <span className="nav-note">{copy.navTagline}</span>
+        {!event.isDemo && <span className="nav-note">{copy.navTagline}</span>}
         <div className="guest-nav-actions">
           {!previewEvent && event.isDemo && (
             <a className="text-button" href="/about">
@@ -636,68 +653,37 @@ function Guest({ slug: suppliedSlug, previewEvent, routeView = "welcome" }) {
               <Share2 size={19} />
             </IconButton>
           )}
-          <button
-            className="text-button"
-            onClick={() => {
-              setError(null);
-              setView(view === "welcome" ? "leaderboard" : "welcome");
-            }}
-          >
-            {view !== "welcome" ? (
-              <>
-                <ArrowLeft size={16} />
-                Back to event
-              </>
-            ) : (
-              <>
-                <Trophy size={16} />
-                Leaderboard
-              </>
-            )}
-          </button>
+          {(!event.isDemo || view !== "welcome") && (
+            <button
+              className="text-button"
+              onClick={() => {
+                setError(null);
+                setView(view === "welcome" ? "leaderboard" : "welcome");
+              }}
+            >
+              {view !== "welcome" ? (
+                <>
+                  <ArrowLeft size={16} />
+                  Back to event
+                </>
+              ) : (
+                <>
+                  <Trophy size={16} />
+                  Leaderboard
+                </>
+              )}
+            </button>
+          )}
         </div>
       </header>
-      {event.isDemo && (
-        <div className="demo-banner">
-          <span>
-            <strong>Demo wedding</strong>
-            <span className="demo-description">
-              A fictional couple. Try the trivia for yourself.
-            </span>
-          </span>
-          <a href="/manage">
-            Host your own event <ArrowRight size={14} />
-          </a>
-        </div>
-      )}
-      {view === "welcome" && (
+      {view === "welcome" && !event.isDemo && (
         <nav className="mobile-play-shortcut" aria-label="Quick start">
-          <button
-            className="text-button"
-            onClick={() => {
-              if (event.status === "closed" || attempt?.completed)
-                setView("leaderboard");
-              else if (attempt) setView("question");
-              else {
-                nameInput.current?.focus({ preventScroll: true });
-                joinSection.current?.scrollIntoView({
-                  block: "start",
-                  behavior: window.matchMedia(
-                    "(prefers-reduced-motion: reduce)",
-                  ).matches
-                    ? "instant"
-                    : "smooth",
-                });
-              }
-            }}
-          >
+          <button className="text-button" onClick={startPlaying}>
             {event.status === "closed" || attempt?.completed
               ? "View leaderboard"
               : attempt
                 ? "Continue playing"
-                : event.isDemo
-                  ? "Try demo now"
-                  : "Play now"}
+                : "Play now"}
             {!attempt && event.status !== "closed" ? (
               <ArrowDown size={16} />
             ) : (
@@ -759,7 +745,7 @@ function Guest({ slug: suppliedSlug, previewEvent, routeView = "welcome" }) {
       {view === "welcome" && (
         <>
           <section
-            className={`event-hero ${!event.image ? "no-photo" : ""}`}
+            className={`event-hero ${event.isDemo ? "home-hero" : ""} ${!event.image ? "no-photo" : ""}`}
             style={coverStyle(event)}
           >
             {event.image && (
@@ -774,25 +760,56 @@ function Guest({ slug: suppliedSlug, previewEvent, routeView = "welcome" }) {
             <div className="hero-shade" />
             <CoverArt config={event} />
             <div className="hero-copy">
-              <span className="eyebrow">{copy.heroEyebrow}</span>
-              <h1>{event.name}</h1>
-              <div className="hero-rule" />
-              <p>
-                {event.date ? dateLabel(event.date) : copy.dateFallback}
-                {event.venue && (
-                  <>
-                    <span className="dot-separator">·</span>
-                    {event.venue}
-                  </>
-                )}
-              </p>
+              {event.isDemo ? (
+                <>
+                  <h1>sip &amp; play</h1>
+                  <h2>Wedding trivia for cocktail hour.</h2>
+                  <p className="home-description">
+                    Make a trivia game about your story. Guests scan a QR code,
+                    play on their phones, and see who knows you best.
+                  </p>
+                  <div className="home-actions">
+                    <a className="button home-create" href="/manage">
+                      Create your event <ArrowRight size={17} />
+                    </a>
+                    <button className="button home-demo" onClick={showDemo}>
+                      Try demo <ArrowDown size={17} />
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <span className="eyebrow">{copy.heroEyebrow}</span>
+                  <h1>{event.name}</h1>
+                  <div className="hero-rule" />
+                  <p>
+                    {event.date ? dateLabel(event.date) : copy.dateFallback}
+                    {event.venue && (
+                      <>
+                        <span className="dot-separator">·</span>
+                        {event.venue}
+                      </>
+                    )}
+                  </p>
+                </>
+              )}
             </div>
           </section>
           <main className="welcome-layout">
             <section className="welcome-intro">
-              <span className="eyebrow">{copy.introEyebrow}</span>
-              <h2 className="custom-page-heading">{copy.introTitle}</h2>
-              <p className="intro-copy">{event.welcome}</p>
+              <span className="eyebrow">
+                {event.isDemo ? "TRY IT FOR YOURSELF" : copy.introEyebrow}
+              </span>
+              <h2 className="custom-page-heading">
+                {event.isDemo
+                  ? "A little trivia.\nA lot of love."
+                  : copy.introTitle}
+              </h2>
+              <p className="intro-copy">
+                {event.isDemo
+                  ? "Try a round of wedding trivia, see how you did, then make a game of your own."
+                  : event.welcome}
+              </p>
               <div className="game-details">
                 <span>
                   <ListChecks size={18} />
@@ -805,14 +822,16 @@ function Guest({ slug: suppliedSlug, previewEvent, routeView = "welcome" }) {
               </div>
             </section>
             <section className="join-section" ref={joinSection}>
-              <span className="tiny-index">{copy.joinEyebrow}</span>
+              <span className="tiny-index">
+                {event.isDemo ? "THE DEMO" : copy.joinEyebrow}
+              </span>
               <h3>
                 {event.status === "closed"
                   ? copy.closedTitle
                   : attempt
                     ? `Welcome back, ${attempt.name}.`
                     : event.isDemo
-                      ? "Try the wedding trivia demo"
+                      ? "Your turn."
                       : copy.joinTitle}
               </h3>
               {event.status === "closed" ? (
@@ -878,7 +897,7 @@ function Guest({ slug: suppliedSlug, previewEvent, routeView = "welcome" }) {
                       <LoaderCircle className="spin" size={18} />
                     ) : (
                       <>
-                        {event.isDemo ? "Try demo" : copy.playLabel}{" "}
+                        {event.isDemo ? "Start demo" : copy.playLabel}{" "}
                         <ArrowRight size={18} />
                       </>
                     )}

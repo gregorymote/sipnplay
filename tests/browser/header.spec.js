@@ -3,6 +3,11 @@ import { test, expect } from "@playwright/test";
 test("guest tagline is centered independently of actions and mobile stays compact", async ({
   page,
 }) => {
+  await page.route("**/api/events/sip-and-play-demo", async (route) => {
+    const response = await route.fetch();
+    const event = await response.json();
+    await route.fulfill({ json: { ...event, isDemo: false } });
+  });
   await page.goto("/");
   await expect(page.locator('link[rel="icon"]')).toHaveAttribute(
     "href",

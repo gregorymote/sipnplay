@@ -55,6 +55,7 @@ test("long custom page text wraps on mobile and demo links to About instead of s
       ]),
     );
     event.pageText.introTitle = "A".repeat(160);
+    event.isDemo = false;
     await route.fulfill({ json: event });
   });
   await page.setViewportSize({ width: 320, height: 844 });
@@ -69,6 +70,14 @@ test("long custom page text wraps on mobile and demo links to About instead of s
     path: "test-results/custom-copy-mobile.png",
     fullPage: true,
   });
+  await expect(
+    page.getByRole("button", { name: "Share event", exact: true }),
+  ).toBeVisible();
+  await page.unroute("**/api/events/sip-and-play-demo");
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "sip & play",
+  );
   await expect(
     page.getByRole("button", { name: "Share event", exact: true }),
   ).toHaveCount(0);

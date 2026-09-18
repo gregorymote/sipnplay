@@ -6,17 +6,19 @@ test("sample leaderboard combines fictional players with only this visitor and s
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
-  await page
-    .getByRole("navigation", { name: "Quick start" })
-    .getByRole("button", { name: "Try demo now" })
-    .click();
+  await page.getByRole("button", { name: "Try demo", exact: true }).click();
   await expect(page.getByLabel("Your name", { exact: true })).toBeFocused();
   let leaderboardRequests = 0;
   page.on("request", (request) => {
     if (request.url().includes("/api/events/sip-and-play-demo/leaderboard"))
       leaderboardRequests++;
   });
-  await page.getByRole("button", { name: "Leaderboard", exact: true }).click();
+  await expect(
+    page
+      .locator(".guest-nav")
+      .getByRole("button", { name: "Leaderboard", exact: true }),
+  ).toHaveCount(0);
+  await page.goto("/leaderboard");
   await expect(page).toHaveURL(/\/leaderboard$/);
   await page.reload();
   await expect(page.locator(".score-list > li")).toHaveCount(6);
@@ -36,7 +38,7 @@ test("sample leaderboard combines fictional players with only this visitor and s
   await page.goForward();
   await expect(page).toHaveURL("/");
   await page.getByLabel("Your name").fill("Private sample player");
-  await page.getByRole("button", { name: "Try demo", exact: true }).click();
+  await page.getByRole("button", { name: "Start demo", exact: true }).click();
   for (let i = 0; i < 10; i++) {
     await expect(page.locator(".play-top")).toContainText(
       `QUESTION ${String(i + 1).padStart(2, "0")}`,
@@ -77,14 +79,19 @@ test("sample leaderboard combines fictional players with only this visitor and s
     .getByRole("button", { name: "Back to event", exact: true })
     .click();
   await expect(
-    page.getByRole("heading", { name: "Emma & James" }),
+    page.getByRole("heading", { name: "A little trivia. A lot of love." }),
   ).toBeVisible();
   await expect(page.getByLabel("Your name", { exact: true })).toHaveCount(0);
   await expect(
-    page.getByRole("button", { name: "Try demo", exact: true }),
+    page.getByRole("button", { name: "Start demo", exact: true }),
   ).toHaveCount(0);
   await page
-    .getByRole("navigation", { name: "Quick start" })
+    .locator(".home-actions")
+    .getByRole("button", { name: "Try demo", exact: true })
+    .click();
+  await expect(page).toHaveURL("/");
+  await page
+    .locator(".join-section")
     .getByRole("button", { name: "View leaderboard", exact: true })
     .click();
   await page.reload();
@@ -114,9 +121,7 @@ test("sample leaderboard combines fictional players with only this visitor and s
   await expect(
     visitor.getByText("Private sample player", { exact: false }),
   ).toHaveCount(0);
-  await visitor
-    .getByRole("button", { name: "Leaderboard", exact: true })
-    .click();
+  await visitor.goto("/leaderboard");
   await expect(visitor.locator(".score-list > li")).toHaveCount(6);
   await expect(visitor.locator(".score-list")).not.toContainText(
     "Private sample player",
@@ -139,9 +144,11 @@ test("host configures a wedding and guests complete trivia across devices", asyn
   page.on("pageerror", (error) => errors.push(error.message));
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto("/");
-  await expect(page.getByText("Demo wedding", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "sip & play",
+  );
   await expect(
-    page.getByRole("heading", { name: "Emma & James" }),
+    page.getByRole("heading", { name: "A little trivia. A lot of love." }),
   ).toBeVisible();
   await expect(page.locator(".event-hero img")).toHaveJSProperty(
     "complete",

@@ -370,6 +370,7 @@ input[type="date"]::-webkit-datetime-edit {
   justify-self: start;
 }
 .guest-nav-actions {
+  grid-column: -2 / -1;
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -2876,42 +2877,87 @@ input[type="date"]::-webkit-datetime-edit {
 .completed-results-link {
   margin-top: 18px;
 }
-.demo-banner {
-  padding: 12px 6%;
-  background: #edf2e9;
-  border-top: 1px solid #e0e7da;
+.home-hero {
+  min-height: 440px;
+}
+.home-hero .hero-shade {
+  background: rgba(10, 25, 18, 0.55);
+}
+.home-hero .hero-copy {
+  width: min(100%, 720px);
+  padding: 48px 24px;
+}
+.home-hero .hero-copy h1 {
+  margin: 0 0 18px;
+}
+.home-hero .hero-copy h2 {
+  font-family: inherit;
+  font-size: 24px;
+  font-weight: 500;
+  line-height: 1.4;
+  margin: 0 0 14px;
+}
+.home-hero .home-description {
+  display: block;
+  max-width: 510px;
+  margin: 0 auto;
+  font-size: 16px;
+  line-height: 1.7;
+  text-wrap: pretty;
+}
+.home-actions {
   display: flex;
-  justify-content: space-between;
-  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
   gap: 12px;
-  font-size: 12px;
-  color: #53664b;
+  margin-top: 28px;
 }
-.demo-banner strong {
-  margin-right: 12px;
-  font-weight: 600;
+.home-actions .button {
+  min-height: 48px;
 }
-.demo-banner a {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
+.home-create {
+  background: #fff;
+  color: #214d42;
+  border: 1px solid #fff;
+}
+.home-demo {
+  background: #18382feb;
+  color: #fff;
+  border: 1px solid #ffffffb3;
+}
+.home-create:hover {
+  background: #edf2e9;
+}
+.home-demo:hover {
+  background: #214d42;
 }
 @media (max-width: 700px) {
-  .demo-banner {
-    padding: 12px 23px;
-    font-size: 11px;
-    gap: 8px;
+  .home-hero {
+    min-height: 0;
   }
-  .demo-banner strong {
-    margin-right: 0;
-    white-space: nowrap;
+  .home-hero .hero-copy {
+    padding: 36px 24px;
   }
-  .demo-banner a {
-    white-space: nowrap;
+  .home-hero .hero-copy h1 {
+    font-size: 56px;
   }
-  .demo-description {
-    display: none;
+  .home-hero .hero-copy h2 {
+    font-size: 21px;
+  }
+  .home-actions {
+    gap: 10px;
+    margin-top: 24px;
+  }
+  .home-actions .button {
+    padding: 12px 16px;
+  }
+}
+@media (max-width: 380px) {
+  .home-actions {
+    flex-direction: column;
+  }
+  .home-actions .button {
+    width: 100%;
   }
 }
 /* Keep native touch keyboards from triggering automatic form zoom. */

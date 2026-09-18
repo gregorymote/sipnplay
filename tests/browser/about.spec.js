@@ -6,14 +6,16 @@ test("demo is labeled clearly and About works as a crawlable page without JavaSc
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
-  await expect(page.getByText("Demo wedding", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "sip & play",
+  );
   await expect(page.getByRole("button", { name: "Share event" })).toHaveCount(
     0,
   );
-  await page.getByRole("button", { name: "Try demo now", exact: true }).click();
+  await page.getByRole("button", { name: "Try demo", exact: true }).click();
   await expect(page.getByLabel("Your name", { exact: true })).toBeFocused();
   await expect(
-    page.getByRole("button", { name: "Try demo", exact: true }),
+    page.getByRole("button", { name: "Start demo", exact: true }),
   ).toBeVisible();
   await page.getByRole("link", { name: "About", exact: true }).click();
   await expect(page).toHaveURL(/\/about$/);
