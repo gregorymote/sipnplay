@@ -239,10 +239,15 @@ function Leaderboard({ slug, adminId, ownId, refreshKey = 0, previewData }) {
         })
         .catch((e) => active && setError(e));
     update();
-    const interval = setInterval(update, 5000);
+    const refreshVisible = () => {
+      if (!document.hidden) update();
+    };
+    const interval = setInterval(refreshVisible, 15000);
+    document.addEventListener("visibilitychange", refreshVisible);
     return () => {
       active = false;
       clearInterval(interval);
+      document.removeEventListener("visibilitychange", refreshVisible);
     };
   }, [slug, adminId, refreshKey, previewData]);
   function downloadResults() {
@@ -1529,6 +1534,7 @@ function Editor({ id, onBack, onOpen, tab, onTab, dirtyRef }) {
     let active = true;
     const interval = setInterval(
       () =>
+        !document.hidden &&
         api(`/admin/events/${id}`)
           .then((fresh) => {
             if (!active) return;
@@ -1547,7 +1553,7 @@ function Editor({ id, onBack, onOpen, tab, onTab, dirtyRef }) {
             );
           })
           .catch(() => {}),
-      5000,
+      30000,
     );
     return () => {
       active = false;

@@ -7,20 +7,24 @@ if (!["operator", "assign-legacy"].includes(command) || !rawEmail) {
   );
   process.exit(1);
 }
-const db = openStore(process.env.DB_PATH || "data/sipnplay.sqlite");
+const db = openStore(
+  process.env.DIRECT_DATABASE_URL || process.env.DATABASE_URL,
+);
 try {
-  const user = db
-    .prepare("SELECT id FROM users WHERE email = ? AND status = 'active'")
+  const user = await db
+    .prepare("SELECT id FROM users WHERE email = $1 AND status = 'active'")
     .get(rawEmail.trim().toLowerCase());
   if (!user)
     throw new Error("An active account with that email was not found.");
   if (command === "operator") {
-    db.prepare("UPDATE users SET role = 'operator' WHERE id = ?").run(user.id);
+    await db
+      .prepare("UPDATE users SET role = 'operator' WHERE id = $1")
+      .run(user.id);
     console.log("Operator access granted to the selected account.");
   } else {
-    const result = db
+    const result = await db
       .prepare(
-        "UPDATE events SET owner_id = ? WHERE owner_id IS NULL AND id != 'public-demo'",
+        "UPDATE events SET owner_id = $1 WHERE owner_id IS NULL AND id != 'public-demo'",
       )
       .run(user.id);
     console.log(
@@ -28,5 +32,5 @@ try {
     );
   }
 } finally {
-  db.close();
+  await db.close();
 }

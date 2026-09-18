@@ -1,11 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID, createHash, scryptSync } from "node:crypto";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { openStore, pruneDemoAttempts } from "../server/store.js";
+import { pruneDemoAttempts } from "../server/store.js";
+import { testStore } from "./helpers/database.js";
+import { importSqlite } from "../server/import-sqlite.js";
 import { createApp } from "../server/app.js";
 import { template } from "../server/template.js";
 
@@ -13,7 +15,7 @@ const password = "a-long-test-password";
 const digest = (value) => createHash("sha256").update(value).digest("hex");
 
 async function fixture(t, options = {}, providedDb) {
-  const db = providedDb || openStore(":memory:");
+  const db = providedDb || (await testStore());
   const profiles = new Map();
   const server = createApp(db, {
     googleClientId: "test-google-client",
@@ -27,7 +29,7 @@ async function fixture(t, options = {}, providedDb) {
   await new Promise((resolve) => server.once("listening", resolve));
   t.after(async () => {
     await new Promise((resolve) => server.close(resolve));
-    db.close();
+    await db.close();
   });
   const base = `http://127.0.0.1:${server.address().port}/api`;
   function client() {
@@ -135,8 +137,11 @@ test("separate hosts cannot read, mutate, copy, export, or moderate one another'
     200,
   );
   assert.equal(
-    db.prepare("SELECT owner_id FROM events WHERE id = ?").get(event.id)
-      .owner_id,
+    (
+      await db
+        .prepare("SELECT owner_id FROM events WHERE id = $1")
+        .get(event.id)
+    ).owner_id,
     aliceUser.id,
   );
   for (const intruder of [bob, operator]) {
@@ -206,7 +211,7 @@ test("separate hosts cannot read, mutate, copy, export, or moderate one another'
   );
   const copy = (await alice.call(`${path}/duplicate`, "POST", {})).data;
   assert.equal(
-    db.prepare("SELECT owner_id FROM events WHERE id = ?").get(copy.id)
+    (await db.prepare("SELECT owner_id FROM events WHERE id = $1").get(copy.id))
       .owner_id,
     aliceUser.id,
   );
@@ -256,11 +261,10 @@ test("separate hosts cannot read, mutate, copy, export, or moderate one another'
     (await alice.call(path, "PUT", { config, status: "live" })).status,
     409,
   );
-  db.prepare("UPDATE events SET closed_at = ? WHERE id = ?").run(
-    Date.now() - 91 * 86400000,
-    event.id,
-  );
-  pruneDemoAttempts(db);
+  await db
+    .prepare("UPDATE events SET closed_at = $1 WHERE id = $2")
+    .run(Date.now() - 91 * 86400000, event.id);
+  await pruneDemoAttempts(db);
   assert.equal((await alice.call(`${path}/results`)).data.rows.length, 0);
   assert.equal((await alice.call(path)).data.locked, 1);
   const changed = structuredClone(config);
@@ -319,11 +323,11 @@ test("separate hosts cannot read, mutate, copy, export, or moderate one another'
   );
   assert.equal((await bob.call("/admin/events")).status, 401);
   assert.equal(
-    db.prepare("SELECT id FROM users WHERE id = ?").get(bobUser.id),
+    await db.prepare("SELECT id FROM users WHERE id = $1").get(bobUser.id),
     undefined,
   );
   assert.equal(
-    db.prepare("SELECT id FROM events WHERE id = ?").get(bobEvent.id),
+    await db.prepare("SELECT id FROM events WHERE id = $1").get(bobEvent.id),
     undefined,
   );
   assert.equal((await alice.call(path)).status, 200);
@@ -342,7 +346,10 @@ test("Google tokens are verified, nonce-bound, single use, and never auto-link e
     (await googleLogin(client(), "spoof", "operator@example.com")).status,
     409,
   );
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM identities").get().n, 0);
+  assert.equal(
+    (await db.prepare("SELECT COUNT(*) AS n FROM identities").get()).n,
+    0,
+  );
   const stranger = client();
   assert.equal(
     (await stranger.call("/auth/google", "POST", { credential: "bad" })).status,
@@ -404,9 +411,11 @@ test("Google tokens are verified, nonce-bound, single use, and never auto-link e
       .status,
     401,
   );
-  db.prepare(
-    "UPDATE sessions SET authenticated_at = 0 WHERE user_id = (SELECT id FROM users WHERE email = 'operator@example.com')",
-  ).run();
+  await db
+    .prepare(
+      "UPDATE sessions SET authenticated_at = 0 WHERE user_id = (SELECT id FROM users WHERE email = 'operator@example.com')",
+    )
+    .run();
   assert.equal(
     (await googleLogin(operator, "operator-google", "operator@example.com"))
       .status,
@@ -437,7 +446,7 @@ test("Google tokens are verified, nonce-bound, single use, and never auto-link e
   );
   const first = client();
   await first.call("/auth/google/challenge", "POST", {});
-  db.prepare("UPDATE auth_challenges SET expires = 0").run();
+  await db.prepare("UPDATE auth_challenges SET expires = 0").run();
   assert.equal(
     (await first.call("/auth/google", "POST", { credential: "valid" })).status,
     401,
@@ -469,7 +478,7 @@ test("public Google signup never grants operator access and production bootstrap
   assert.equal((await host.call("/operator/users")).status, 403);
 });
 
-test("legacy database migration preserves account, session, questions, links and scores; it is backed up and idempotent", async (t) => {
+test("SQLite import preserves accounts, sessions, links and scores without changing the source", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "sip-ownership-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const path = join(directory, "legacy.sqlite");
@@ -480,66 +489,73 @@ test("legacy database migration preserves account, session, questions, links and
     CREATE TABLE attempts (id TEXT PRIMARY KEY, event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE, token TEXT UNIQUE NOT NULL, name TEXT NOT NULL, answers TEXT NOT NULL DEFAULT '[]', score INTEGER NOT NULL DEFAULT 0, completed INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL); INSERT INTO settings VALUES ('seeded','true');`);
   const encoded = `salt:${scryptSync(password, "salt", 64).toString("hex")}`;
-  old
+  await old
     .prepare("INSERT INTO admins VALUES (7, ?, ?)")
     .run("legacy@example.com", encoded);
-  old
+  await old
     .prepare("INSERT INTO sessions VALUES (?, 7, ?)")
     .run(digest("legacy-cookie"), Date.now() + 600000);
   const config = { ...template(), name: "Our existing custom wedding" };
-  old
+  await old
     .prepare(
       "INSERT INTO events (id, slug, status, config) VALUES ('existing', 'our-original-link', 'live', ?)",
     )
     .run(JSON.stringify(config));
-  old
+  await old
     .prepare(
       "INSERT INTO attempts (id, event_id, token, name, answers, score, completed) VALUES ('old-guest', 'existing', 'old-token', 'Original guest', '[0]', 1, 1)",
     )
     .run();
   old.close();
-  let db = openStore(path);
+  const db = await testStore({ seedLegacy: false });
+  await importSqlite(db, path);
   assert.equal(
-    db
-      .prepare("SELECT id, role FROM users WHERE email = ?")
-      .get("legacy@example.com").id,
+    (
+      await db
+        .prepare("SELECT id, role FROM users WHERE email = $1")
+        .get("legacy@example.com")
+    ).id,
     7,
   );
   assert.equal(
-    db
-      .prepare(
-        "SELECT password_hash FROM password_credentials WHERE user_id = 7",
-      )
-      .get().password_hash,
+    (
+      await db
+        .prepare(
+          "SELECT password_hash FROM password_credentials WHERE user_id = 7",
+        )
+        .get()
+    ).password_hash,
     encoded,
   );
-  const event = db.prepare("SELECT * FROM events WHERE id = 'existing'").get();
+  const event = await db
+    .prepare("SELECT * FROM events WHERE id = 'existing'")
+    .get();
   assert.equal(event.owner_id, 7);
   assert.equal(event.slug, "our-original-link");
   assert.equal(event.locked, 1);
   assert.equal(event.retention_days, null);
   assert.deepEqual(JSON.parse(event.config), config);
   assert.equal(
-    db.prepare("SELECT score FROM attempts WHERE id = 'old-guest'").get().score,
+    (
+      await db
+        .prepare("SELECT score FROM attempts WHERE id = 'old-guest'")
+        .get()
+    ).score,
     1,
   );
   assert.equal(
-    db
-      .prepare("SELECT user_id FROM sessions WHERE token = ?")
-      .get(digest("legacy-cookie")).user_id,
+    (
+      await db
+        .prepare("SELECT user_id FROM sessions WHERE token = $1")
+        .get(digest("legacy-cookie"))
+    ).user_id,
     7,
   );
-  assert.equal(db.prepare("PRAGMA foreign_key_check").all().length, 0);
-  db.close();
-  db = openStore(path);
-  const backups = readdirSync(directory).filter((name) =>
-    name.endsWith(".bak"),
-  );
-  assert.equal(backups.length, 1);
-  const backup = new DatabaseSync(join(directory, backups[0]), {
+  await assert.rejects(importSqlite(db, path), /empty destination/);
+  const backup = new DatabaseSync(path, {
     readOnly: true,
   });
-  assert.equal(backup.prepare("SELECT id FROM admins").get().id, 7);
+  assert.equal((await backup.prepare("SELECT id FROM admins").get()).id, 7);
   backup.close();
   const { client } = await fixture(t, {}, db);
   const legacy = client();

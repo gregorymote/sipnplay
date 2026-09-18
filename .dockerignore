@@ -3,5 +3,8 @@ dist
 data
 .git
 .env
+.env.*
+.vercel
+backups
 test-results
 playwright-report

@@ -4,10 +4,13 @@ A mobile-first wedding trivia app with private host accounts. Each host manages 
 
 ## Run locally
 
-Requires Node.js 24 or later.
+Requires Node.js 24 or later and PostgreSQL 14+. See [deployment setup](docs/deployment.md) for local database configuration, SQLite import, and Vercel/Neon automation.
 
 ```sh
 npm ci
+docker compose up -d --wait
+# Set DATABASE_URL and TEST_DATABASE_URL using .env.example first.
+npm run db:migrate
 npm run dev
 ```
 
@@ -16,7 +19,7 @@ npm run dev
 - Without Google configured, the first local visit to `/manage` creates an operator account. This bootstrap flow is not public password registration.
 - Existing password accounts keep working. Public host signup uses Google when configured.
 
-The homepage is a clearly labeled fictional demo. Its sample leaderboard combines six fixed fictional players with only the current visitor's completed score, using the same shared-rank rule as real events. No other visitors appear and there is no shared demo leaderboard API. Demo attempts are saved privately for resume for 24 hours, then expire. Expired records are deleted on startup, on demo access, and by a cleanup task every 15 minutes while the server runs. Completed players can return to the event page to view the leaderboard or revisit their own results without starting another attempt.
+The homepage is a clearly labeled fictional demo. Its sample leaderboard combines six fixed fictional players with only the current visitor's completed score, using the same shared-rank rule as real events. No other visitors appear and there is no shared demo leaderboard API. Demo attempts are saved privately for resume for 24 hours, then become inaccessible. Expired records are deleted by daily hosted cleanup or every 15 minutes on a long-running Node server. Completed players can return to the event page to view the leaderboard or revisit their own results without starting another attempt.
 
 The demo is separate from managed weddings and cannot be edited or deleted through the admin API. Existing wedding links and data remain unchanged.
 
@@ -50,8 +53,8 @@ Opening a protected editor link while signed out preserves the destination after
 - Draft, live, and ended states; duplicate events to reuse a setup.
 - Progress saved after every answer, with server-side scoring.
 - One point per correct answer; equal scores receive equal ranks.
-- Live leaderboard updates every five seconds and CSV result exports.
-- Google host signup, existing password sign-in, and SQLite persistence across restarts.
+- Live leaderboard updates every 15 seconds while visible and CSV result exports.
+- Google host signup, existing password sign-in, and PostgreSQL persistence across restarts and deployments.
 - Ownership checks for every management operation, including exports, duplicates, and leaderboard moderation.
 - Host controls to hide inappropriate leaderboard names, guest reporting, and operator suspension.
 - Account deletion removes owned events, guest results, provider identities, and sessions.
@@ -73,7 +76,7 @@ There is no public password signup or email-based password reset in this version
 
 ## Ownership and migration
 
-The first startup with the new schema creates an automatic `data/sipnplay.sqlite.pre-ownership-<timestamp>.bak` snapshot when a legacy admin exists. Migration then runs transactionally and is recorded so it is not repeated.
+Run `npm run db:migrate` before starting the app. Existing SQLite installations can be imported with `npm run db:import -- data/sipnplay.sqlite` into an otherwise empty PostgreSQL database. Import upgrades a temporary snapshot without modifying the source, then copies it in one transaction. Stop the old app during a real cutover. See [migration and deployment instructions](docs/deployment.md).
 
 - Existing admin IDs and password hashes are preserved in `users` and `password_credentials`.
 - Existing sessions are migrated. Sensitive account actions require a fresh sign-in.
@@ -98,7 +101,7 @@ In production, password bootstrap is disabled unless `BOOTSTRAP_TOKEN` is config
 ## Free-service limits and retention
 
 - Default limits: three active events (draft or live) and 20 total events per host. Limits apply to creation, duplication, and reopening; existing live games are not cut off.
-- Guests have no account requirement or fixed event-capacity cutoff. Signup/sign-in, event creation, joins, and reports are rate-limited. These limits are stored in process and assume a single app instance.
+- Guests have no account requirement or fixed event-capacity cutoff. Signup/sign-in, event creation, joins, and reports are rate-limited using shared PostgreSQL counters. Transactions protect quotas, joins, question locking, and answer scoring across app instances.
 - Results for newly created events are deleted 90 days after the event is ended. The duration is captured on creation and can be configured for future events. Hosts can export CSV results before expiry.
 - Legacy events retain their previous indefinite retention behavior. Their existing data is not silently assigned a new deletion deadline.
 - Event questions and branding remain after results expire, and still count toward the total event limit.
@@ -116,38 +119,42 @@ Without a guest list or account verification, a person using a different browser
 
 ```sh
 npm run build
+npm run db:migrate
 npm start
 ```
 
-Serve the application behind an HTTPS reverse proxy. Configure Google and operator access before distributing the public URL. The app uses a single Node server and a local SQLite database; mount durable storage for `data/`. For multiple app replicas, migrate persistence and rate limiting to shared services first.
+The recommended target is Vercel + Neon. [Deployment instructions](docs/deployment.md) cover environment setup, CI-gated deploys, backups, and the remaining launch checklist. A conventional Node/Docker host also works behind HTTPS. PostgreSQL is external to the container; no local database volume is needed. Configure Google and operator access before distributing the public URL.
 
 `npm run dev`, `npm start`, and the management commands load `.env` if present. Environment variables already set by the host take precedence. Docker deployments should provide variables through the container runtime.
 
-| Variable                | Default                | Purpose                                                                                    |
-| ----------------------- | ---------------------- | ------------------------------------------------------------------------------------------ |
-| `PORT`                  | `5173`                 | HTTP port                                                                                  |
-| `DB_PATH`               | `data/sipnplay.sqlite` | SQLite database path                                                                       |
-| `NODE_ENV`              | development            | Set to `production` to serve the built app                                                 |
-| `COOKIE_SECURE`         | true in production     | Set to `false` only for local HTTP production previews                                     |
-| `GOOGLE_CLIENT_ID`      | empty                  | Enables Google sign-in and public host signup                                              |
-| `BOOTSTRAP_TOKEN`       | empty                  | Optional secret for initial production operator setup                                      |
-| `MAX_ACTIVE_EVENTS`     | `3`                    | Per-account draft/live event limit                                                         |
-| `MAX_EVENTS`            | `20`                   | Per-account total event limit                                                              |
-| `RESULT_RETENTION_DAYS` | `90`                   | Results retention after closing, for newly created events                                  |
-| `TRUST_PROXY`           | unset                  | Comma-separated trusted proxy addresses/networks; do not trust arbitrary forwarded headers |
-| `BACKUP_DIR`            | `data/backups`         | Output directory for the backup command                                                    |
+| Variable                | Default            | Purpose                                                                                    |
+| ----------------------- | ------------------ | ------------------------------------------------------------------------------------------ |
+| `PORT`                  | `5173`             | HTTP port                                                                                  |
+| `DATABASE_URL`          | required           | PostgreSQL runtime connection; use Neon's pooled TLS URL                                   |
+| `DIRECT_DATABASE_URL`   | runtime URL        | Direct PostgreSQL connection for migrations and backups                                    |
+| `TEST_DATABASE_URL`     | required for tests | Disposable database for isolated test schemas; never production                            |
+| `CRON_SECRET`           | unset              | Bearer secret for the daily hosted cleanup endpoint                                        |
+| `NODE_ENV`              | development        | Set to `production` to serve the built app                                                 |
+| `COOKIE_SECURE`         | true in production | Set to `false` only for local HTTP production previews                                     |
+| `GOOGLE_CLIENT_ID`      | empty              | Enables Google sign-in and public host signup                                              |
+| `BOOTSTRAP_TOKEN`       | empty              | Optional secret for initial production operator setup                                      |
+| `MAX_ACTIVE_EVENTS`     | `3`                | Per-account draft/live event limit                                                         |
+| `MAX_EVENTS`            | `20`               | Per-account total event limit                                                              |
+| `RESULT_RETENTION_DAYS` | `90`               | Results retention after closing, for newly created events                                  |
+| `TRUST_PROXY`           | unset              | Comma-separated trusted proxy addresses/networks; do not trust arbitrary forwarded headers |
+| `BACKUP_DIR`            | `backups`          | Output directory for the backup command                                                    |
 
 QR codes use the origin of the page where they are generated. For actual guests, open the admin area using the deployed public HTTPS address before downloading codes. A `localhost` QR code only works on the host computer. For a same-Wi-Fi preview, open the app using the computer's LAN address and port.
 
 `GET /api/health` checks database availability. Guest APIs never send the full answer key before completion. Sessions use HTTP-only cookies; retained passwords are salted and hashed with scrypt. If a reverse proxy is used, configure `TRUST_PROXY` for the actual trusted proxy so visitor rate limits use the correct address; otherwise they conservatively group requests under the proxy's address.
 
-Create a consistent SQLite backup, including committed WAL data, with:
+Create a PostgreSQL custom-format backup with `pg_dump` installed:
 
 ```sh
 npm run backup
 ```
 
-Schedule backups through your hosting environment, copy them to separate durable storage, and test restoration before a real wedding. Backups contain private account and guest data, and are not removed by account deletion or result expiry; set a separate backup retention/access policy. The application logs unexpected server errors, but hosted monitoring/alerts and uptime checks still need to be configured by the operator.
+An opt-in GitHub workflow makes encrypted daily offsite backups with seven-day artifact retention. Local backups are not encrypted. Backups contain private account and guest data and are not removed by account deletion or result expiry. Configure the workflow secrets, keep an independent copy of the encryption key, and test restoration before a real wedding. Hosted monitoring/alerts and uptime checks still need to be configured by the operator.
 
 Before public launch, publish your service contact, privacy notice, and usage terms, configure Google for your domain, and verify real Google sign-in. No public deployment, Google project, email delivery service, or monitoring account is provisioned by this repository.
 
@@ -159,17 +166,21 @@ npm run test:e2e
 npm run build
 ```
 
-API tests cover two-account isolation, spoofed ownership, Google nonce/replay/linking behavior, role restrictions, quotas, moderation, deletion, retention, and migration from an on-disk legacy database. Google verification is injected only in tests; production uses Google's official library. Browser tests exercise the Google button/account flow with a simulated provider and the real host/guest flow on a separate in-memory server at port 5174. Real Google consent and provider sign-in still require a configured Google project. Screenshots are captured in `test-results/`.
+API tests run against isolated schemas in `TEST_DATABASE_URL`. They cover two-account isolation, spoofed ownership, Google nonce/replay/linking behavior, role restrictions, quotas, moderation, deletion, retention, SQLite import, concurrent migrations, and concurrent requests across independent instances. Google verification is injected only in tests; production uses Google's official library. Browser tests exercise the Google button/account flow with a simulated provider and the real PostgreSQL-backed host/guest flow on port 5174. Real Google consent and provider sign-in still require a configured Google project. Screenshots are captured in `test-results/`.
 
 Browser tests default to `/usr/bin/google-chrome`; set `CHROME_PATH` to your Chrome or Chromium executable if needed.
 
 ## Structure
 
 - `server/app.js`: authenticated administration, public event APIs, and scoring.
-- `server/store.js`: SQLite schema and initial sample event.
+- `server/store.js`: PostgreSQL pool, transactions, shared locks, and cleanup.
+- `server/migrate.js`, `server/migrations/`: explicit versioned schema migrations.
+- `server/import-sqlite.js`, `server/legacy-store.js`: optional existing-data import.
 - `server/auth.js`: password compatibility, Google verification, provider identities, sessions, and account deletion.
 - `server/manage.js`: server-side operator promotion and explicit legacy-event assignment.
-- `server/backup.js`: consistent SQLite snapshots.
+- `server/backup.js`: PostgreSQL custom-format dumps.
+- `api/index.js`, `vercel.json`: hosted API, frontend routing, and cleanup schedule.
+- `.github/workflows/`: automated checks, opt-in deployment, and encrypted backups.
 - `server/template.js`: editable sample questions and branding defaults.
 - `src/main.jsx`: guest flow and host workspace.
 - `src/GoogleSignIn.jsx`, `src/HostSettings.jsx`: Google sign-in, account settings, and operator tools.
@@ -177,4 +188,4 @@ Browser tests default to `/usr/bin/google-chrome`; set `CHROME_PATH` to your Chr
 
 Events include a `gameType` field. Trivia is the only implemented game; future game types can share event branding, links, and administration while adding their own play and scoring handlers.
 
-Cover photography is bundled locally from Unsplash: [The reception](https://images.unsplash.com/photo-1511795409834-ef04bbd61622), [Table for everyone](https://images.unsplash.com/photo-1519225421980-715cb0215aed), and [Garden ceremony](https://images.unsplash.com/photo-1523438885200-e635ba2c371e). The small fixed library uses the app's existing static hosting; it needs no per-user storage service. Typography uses DM Sans and Libre Caslon Display from Google Fonts, with local system fallbacks.
+Cover photography is bundled locally from Unsplash: [The reception](https://images.unsplash.com/photo-1511795409834-ef04bbd61622), [Table for everyone](https://images.unsplash.com/photo-1519225421980-715cb0215aed), and [Garden ceremony](https://images.unsplash.com/photo-1523438885200-e635ba2c371e). The small fixed library uses the app's existing static hosting; it needs no per-user storage service. DM Sans and Libre Caslon Display are bundled locally through Fontsource, with their licenses in `public/` and system fallbacks. Guest pages do not request Google Fonts.

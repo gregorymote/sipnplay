@@ -2,15 +2,20 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { createApp } from "../server/app.js";
-import { openStore } from "../server/store.js";
+import { pruneDemoAttempts } from "../server/store.js";
+import { testStore } from "./helpers/database.js";
 
 test("event lifecycle, scoring, isolation, access, and resumed attempts", async (t) => {
-  const db = openStore(":memory:");
-  const server = createApp(db).listen(0, "127.0.0.1");
+  const db = await testStore();
+  const server = createApp(db, {
+    googleClientId: "",
+    bootstrapToken: "",
+    production: false,
+  }).listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
-  t.after(() => {
-    server.close();
-    db.close();
+  t.after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    await db.close();
   });
   const base = `http://127.0.0.1:${server.address().port}/api`;
   let cookie = "";
@@ -138,10 +143,9 @@ test("event lifecycle, scoring, isolation, access, and resumed attempts", async 
     ...config,
     image: "https://example.com/existing-cover.jpg",
   };
-  db.prepare("UPDATE events SET config = ? WHERE id = ?").run(
-    JSON.stringify(legacyConfig),
-    event.id,
-  );
+  await db
+    .prepare("UPDATE events SET config = $1 WHERE id = $2")
+    .run(JSON.stringify(legacyConfig), event.id);
   assert.equal(
     (
       await call(adminPath, {
@@ -389,15 +393,25 @@ test("event lifecycle, scoring, isolation, access, and resumed attempts", async 
     (await call(`${demoPath}/attempt`, { token: demoToken })).data.completed,
     true,
   );
-  db.prepare(
-    "UPDATE attempts SET created = datetime('now', '-25 hours') WHERE id = ? OR event_id = ?",
-  ).run(demoAttempt.id, event.id);
+  await db
+    .prepare(
+      "UPDATE attempts SET created = CURRENT_TIMESTAMP - INTERVAL '25 hours' WHERE id = $1 OR event_id = $2",
+    )
+    .run(demoAttempt.id, event.id);
+  assert.equal(
+    (await call(`${demoPath}/attempt`, { token: demoToken })).status,
+    401,
+    "expired demos are inaccessible before scheduled cleanup",
+  );
+  await pruneDemoAttempts(db);
   assert.equal(
     (await call(`${demoPath}/attempt`, { token: demoToken })).status,
     401,
   );
   assert.equal(
-    db.prepare("SELECT id FROM attempts WHERE id = ?").get(demoAttempt.id),
+    await db
+      .prepare("SELECT id FROM attempts WHERE id = $1")
+      .get(demoAttempt.id),
     undefined,
   );
   assert.equal(
@@ -457,9 +471,11 @@ test("event lifecycle, scoring, isolation, access, and resumed attempts", async 
   await call(adminPath, { admin: true, method: "DELETE", body: {} });
   assert.equal((await call(path)).status, 404);
   assert.equal(
-    db
-      .prepare("SELECT COUNT(*) AS n FROM attempts WHERE event_id = ?")
-      .get(event.id).n,
+    (
+      await db
+        .prepare("SELECT COUNT(*) AS n FROM attempts WHERE event_id = $1")
+        .get(event.id)
+    ).n,
     0,
   );
   await call("/auth/logout", { method: "POST", admin: true, body: {} });

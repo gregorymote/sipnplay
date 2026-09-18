@@ -1,0 +1,16 @@
+CREATE TABLE users (id SERIAL PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT 'host' CHECK(role IN ('host','operator')), status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','suspended')), email_verified INTEGER NOT NULL DEFAULT 0, created TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE password_credentials (user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, password_hash TEXT NOT NULL);
+CREATE TABLE identities (provider TEXT NOT NULL, subject TEXT NOT NULL, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, email TEXT NOT NULL, created TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(provider, subject), UNIQUE(user_id, provider));
+CREATE TABLE sessions (token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires BIGINT NOT NULL, authenticated_at BIGINT NOT NULL DEFAULT 0);
+CREATE TABLE auth_challenges (token TEXT PRIMARY KEY, expires BIGINT NOT NULL, user_id INTEGER REFERENCES users(id) ON DELETE CASCADE);
+CREATE TABLE events (id TEXT PRIMARY KEY, slug TEXT UNIQUE NOT NULL, status TEXT NOT NULL CHECK(status IN ('draft','live','closed')), config TEXT NOT NULL CHECK(jsonb_typeof(config::jsonb) = 'object'), created TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, owner_id INTEGER REFERENCES users(id) ON DELETE CASCADE, locked INTEGER NOT NULL DEFAULT 0, closed_at BIGINT, retention_days INTEGER);
+CREATE INDEX events_owner ON events(owner_id);
+CREATE TABLE attempts (id TEXT PRIMARY KEY, event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE, token TEXT UNIQUE NOT NULL, name TEXT NOT NULL, answers TEXT NOT NULL DEFAULT '[]' CHECK(jsonb_typeof(answers::jsonb) = 'array'), score INTEGER NOT NULL DEFAULT 0, completed INTEGER NOT NULL DEFAULT 0, hidden INTEGER NOT NULL DEFAULT 0, created TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE INDEX attempts_event ON attempts(event_id);
+CREATE INDEX attempts_created ON attempts(created);
+CREATE TABLE reports (id TEXT PRIMARY KEY, event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE, reason TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','reviewed')), created TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE INDEX reports_status ON reports(status, created);
+CREATE TABLE rate_limits (key TEXT PRIMARY KEY, count INTEGER NOT NULL, expires BIGINT NOT NULL);
+CREATE INDEX rate_limits_expires ON rate_limits(expires);
+CREATE INDEX sessions_expires ON sessions(expires);
+CREATE INDEX challenges_expires ON auth_challenges(expires);

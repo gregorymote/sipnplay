@@ -2,8 +2,16 @@ import { createApp } from "./app.js";
 import { openStore, pruneDemoAttempts } from "./store.js";
 import { createServer as createHttpServer } from "node:http";
 
-const db = openStore(process.env.DB_PATH || "data/sipnplay.sqlite");
-setInterval(() => pruneDemoAttempts(db), 15 * 60 * 1000).unref();
+const db = openStore();
+await db.prepare("SELECT 1 FROM schema_migrations LIMIT 1").get();
+const cleanup = setInterval(
+  () =>
+    pruneDemoAttempts(db).catch((error) =>
+      console.error("Cleanup failed:", error.message),
+    ),
+  15 * 60 * 1000,
+);
+cleanup.unref();
 const app = createApp(db);
 const server = createHttpServer(app);
 if (process.env.NODE_ENV !== "production") {
@@ -27,3 +35,11 @@ server.on("error", (error) => {
 server.listen(port, "0.0.0.0", () =>
   console.log(`Sip & Play is running at http://localhost:${port}`),
 );
+for (const signal of ["SIGTERM", "SIGINT"])
+  process.once(signal, () => {
+    clearInterval(cleanup);
+    server.close(async () => {
+      await db.close();
+      process.exit(0);
+    });
+  });

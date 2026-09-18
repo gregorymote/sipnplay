@@ -1,109 +1,156 @@
-import { DatabaseSync } from "node:sqlite";
-import { mkdirSync } from "node:fs";
-import { dirname } from "node:path";
-import { template } from "./template.js";
+import pg from "pg";
+import { AsyncLocalStorage } from "node:async_hooks";
 
 export const DEMO_ID = "public-demo";
 export const DEMO_SLUG = "sip-and-play-demo";
 
-export function pruneDemoAttempts(db) {
-  db.prepare(
-    "DELETE FROM attempts WHERE event_id = ? AND created <= datetime('now', '-24 hours')",
-  ).run(DEMO_ID);
-  if (
-    db
-      .prepare(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'auth_challenges'",
-      )
-      .get()
-  ) {
-    db.prepare("DELETE FROM auth_challenges WHERE expires <= ?").run(
-      Date.now(),
-    );
-    db.prepare("DELETE FROM sessions WHERE expires <= ?").run(Date.now());
-    // Retention is opt-in for legacy events; new events retain results for 90 days after closing.
-    db.prepare(
-      "DELETE FROM attempts WHERE event_id IN (SELECT id FROM events WHERE status = 'closed' AND retention_days IS NOT NULL AND closed_at + retention_days * 86400000 <= ?)",
-    ).run(Date.now());
-  }
-}
-
-function migrateOwnership(db, path) {
-  if (db.prepare("SELECT value FROM settings WHERE key = 'ownership_v1'").get())
-    return;
-  if (
-    path !== ":memory:" &&
-    db.prepare("SELECT id FROM admins LIMIT 1").get()
-  ) {
-    db.prepare("VACUUM INTO ?").run(`${path}.pre-ownership-${Date.now()}.bak`);
-  }
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    db.exec(`
-      CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL UNIQUE, name TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT 'host' CHECK(role IN ('host','operator')), status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','suspended')), email_verified INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
-      CREATE TABLE password_credentials (user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, password_hash TEXT NOT NULL);
-      CREATE TABLE identities (provider TEXT NOT NULL, subject TEXT NOT NULL, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, email TEXT NOT NULL, created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(provider, subject), UNIQUE(user_id, provider));
-      CREATE TABLE auth_challenges (token TEXT PRIMARY KEY, expires INTEGER NOT NULL, user_id INTEGER REFERENCES users(id) ON DELETE CASCADE);
-      INSERT INTO users (id, email, role) SELECT id, email, CASE WHEN id = (SELECT MIN(id) FROM admins) THEN 'operator' ELSE 'host' END FROM admins;
-      INSERT INTO password_credentials (user_id, password_hash) SELECT id, password FROM admins;
-      CREATE TABLE sessions_v2 (token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires INTEGER NOT NULL, authenticated_at INTEGER NOT NULL DEFAULT 0);
-      INSERT INTO sessions_v2 (token, user_id, expires) SELECT token, admin_id, expires FROM sessions;
-      DROP TABLE sessions;
-      ALTER TABLE sessions_v2 RENAME TO sessions;
-      DROP TABLE admins;
-      ALTER TABLE events ADD COLUMN owner_id INTEGER REFERENCES users(id) ON DELETE CASCADE;
-      ALTER TABLE events ADD COLUMN locked INTEGER NOT NULL DEFAULT 0;
-      ALTER TABLE events ADD COLUMN closed_at INTEGER;
-      ALTER TABLE events ADD COLUMN retention_days INTEGER;
-      ALTER TABLE attempts ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
-      UPDATE events SET owner_id = (SELECT MIN(id) FROM users) WHERE id != 'public-demo';
-      UPDATE events SET locked = 1 WHERE EXISTS (SELECT 1 FROM attempts WHERE attempts.event_id = events.id);
-      CREATE INDEX events_owner ON events(owner_id);
-      CREATE TABLE reports (id TEXT PRIMARY KEY, event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE, reason TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','reviewed')), created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
-      CREATE INDEX reports_status ON reports(status, created);
-      INSERT INTO settings (key, value) VALUES ('ownership_v1', '1');
-    `);
-    db.exec("COMMIT");
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
-}
-
-export function openStore(path) {
-  if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
-  const db = new DatabaseSync(path);
-  db.exec(`
-    PRAGMA journal_mode=WAL;
-    PRAGMA foreign_keys=ON;
-    CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, slug TEXT UNIQUE NOT NULL, status TEXT NOT NULL, config TEXT NOT NULL, created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
-    CREATE TABLE IF NOT EXISTS attempts (id TEXT PRIMARY KEY, event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE, token TEXT UNIQUE NOT NULL, name TEXT NOT NULL, answers TEXT NOT NULL DEFAULT '[]', score INTEGER NOT NULL DEFAULT 0, completed INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
-    CREATE INDEX IF NOT EXISTS attempts_event ON attempts(event_id);
-    CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-  `);
-  if (
-    !db.prepare("SELECT value FROM settings WHERE key = 'ownership_v1'").get()
-  ) {
-    db.exec(`
-      CREATE TABLE IF NOT EXISTS admins (id INTEGER PRIMARY KEY, email TEXT UNIQUE NOT NULL, password TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, admin_id INTEGER REFERENCES admins(id), expires INTEGER NOT NULL);
-    `);
-  }
-  if (!db.prepare("SELECT value FROM settings WHERE key = 'seeded'").get()) {
-    db.prepare(
-      "INSERT OR IGNORE INTO events (id, slug, status, config) VALUES (?, ?, ?, ?)",
-    ).run(
-      "sample-wedding",
-      "emma-and-james",
-      "live",
-      JSON.stringify(template()),
-    );
-    db.prepare("INSERT INTO settings VALUES ('seeded', 'true')").run();
-  }
-  db.prepare(
-    "INSERT OR IGNORE INTO events (id, slug, status, config) VALUES (?, ?, ?, ?)",
-  ).run(DEMO_ID, DEMO_SLUG, "live", JSON.stringify(template()));
-  migrateOwnership(db, path);
-  pruneDemoAttempts(db);
+export function openStore(
+  connectionString = process.env.DATABASE_URL,
+  options = {},
+) {
+  if (!connectionString)
+    throw new Error("DATABASE_URL is required. See docs/deployment.md.");
+  const context = new AsyncLocalStorage();
+  const pool = new pg.Pool({
+    connectionString,
+    types: {
+      getTypeParser(oid, format) {
+        if (oid !== 20) return pg.types.getTypeParser(oid, format);
+        return (value) => {
+          const number = Number(value);
+          if (!Number.isSafeInteger(number))
+            throw new Error("Database integer exceeds the safe numeric range");
+          return number;
+        };
+      },
+    },
+    max: 5,
+    idleTimeoutMillis: 10000,
+    connectionTimeoutMillis: 10000,
+    query_timeout: 20000,
+    ...options,
+  });
+  pool.on("error", (error) =>
+    console.error("PostgreSQL pool error:", error.message),
+  );
+  const query = (sql, params = []) =>
+    (context.getStore() || pool).query(sql, params);
+  const db = {
+    pool,
+    query,
+    prepare(sql) {
+      return {
+        async get(...params) {
+          return (await query(sql, params)).rows[0];
+        },
+        async all(...params) {
+          return (await query(sql, params)).rows;
+        },
+        async run(...params) {
+          const result = await query(sql, params);
+          return {
+            changes: result.rowCount,
+            lastInsertRowid: result.rows[0]?.id,
+          };
+        },
+      };
+    },
+    exec: (sql) => query(sql),
+    async transaction(work) {
+      if (context.getStore()) return work();
+      const client = await pool.connect();
+      let releaseError;
+      try {
+        await client.query("BEGIN");
+        // Transaction-local settings work with Neon's transaction pooler.
+        await client.query("SET LOCAL statement_timeout = '15s'");
+        const result = await context.run(client, work);
+        await client.query("COMMIT");
+        return result;
+      } catch (error) {
+        try {
+          await client.query("ROLLBACK");
+        } catch (rollbackError) {
+          releaseError = rollbackError;
+        }
+        throw error;
+      } finally {
+        client.release(releaseError);
+      }
+    },
+    async lock(key) {
+      if (!context.getStore()) throw new Error("Locks require a transaction");
+      await query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+        key,
+      ]);
+    },
+    close: () => pool.end(),
+  };
   return db;
+}
+
+// A mutation's success response must wait until its transaction commits.
+export function atomicRoute(db, handler, keys = () => []) {
+  return async (req, res) => {
+    let body;
+    let status = 200;
+    const headers = [];
+    const reply = {
+      status(code) {
+        status = code;
+        return reply;
+      },
+      append(...args) {
+        headers.push(args);
+        return reply;
+      },
+      json(value) {
+        body = value;
+        return reply;
+      },
+    };
+    await db.transaction(async () => {
+      for (const key of [...new Set(await keys(req))].sort())
+        await db.lock(key);
+      if (req.user) {
+        const user = await db
+          .prepare(
+            "SELECT users.*, sessions.authenticated_at, sessions.token AS session_token FROM users JOIN sessions ON sessions.user_id = users.id WHERE sessions.token = $1 AND sessions.expires > $2 AND users.status = 'active'",
+          )
+          .get(req.user.session_token, Date.now());
+        if (!user)
+          throw Object.assign(new Error("Please sign in again."), {
+            status: 401,
+          });
+        if (req.user.role === "operator" && user.role !== "operator")
+          throw Object.assign(new Error("Operator access is required."), {
+            status: 403,
+          });
+        req.user = user;
+      }
+      await handler(req, reply);
+    });
+    for (const args of headers) res.append(...args);
+    res.status(status).json(body);
+  };
+}
+
+export async function pruneDemoAttempts(db) {
+  await db
+    .prepare(
+      "DELETE FROM attempts WHERE event_id = $1 AND created <= CURRENT_TIMESTAMP - INTERVAL '24 hours'",
+    )
+    .run(DEMO_ID);
+  await db
+    .prepare("DELETE FROM auth_challenges WHERE expires <= $1")
+    .run(Date.now());
+  await db.prepare("DELETE FROM sessions WHERE expires <= $1").run(Date.now());
+  await db
+    .prepare("DELETE FROM rate_limits WHERE expires <= $1")
+    .run(Date.now());
+  await db
+    .prepare(
+      "DELETE FROM attempts WHERE event_id IN (SELECT id FROM events WHERE status = 'closed' AND retention_days IS NOT NULL AND closed_at + retention_days::bigint * 86400000 <= $1)",
+    )
+    .run(Date.now());
 }

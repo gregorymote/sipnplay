@@ -1,7 +1,8 @@
-@import url("https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;450;500;550;600;650;700&family=Libre+Caslon+Display&display=swap");
+@import "@fontsource-variable/dm-sans/wght.css";
+@import "@fontsource/libre-caslon-display/400.css";
 
 :root {
-  font-family: "DM Sans", Arial, sans-serif;
+  font-family: "DM Sans Variable", Arial, sans-serif;
   color: #283b35;
   background: #fbfcfa;
   font-synthesis: none;

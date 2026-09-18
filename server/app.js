@@ -1,7 +1,8 @@
 import express from "express";
-import { randomUUID, createHash } from "node:crypto";
+import { randomUUID, createHash, timingSafeEqual } from "node:crypto";
+import { isIP } from "node:net";
 import { template } from "./template.js";
-import { DEMO_ID, pruneDemoAttempts } from "./store.js";
+import { DEMO_ID, pruneDemoAttempts, atomicRoute } from "./store.js";
 import { createAuth } from "./auth.js";
 import { eventCopyFields } from "../shared/event-copy.js";
 import { covers, artworkOptions } from "../shared/covers.js";
@@ -118,6 +119,24 @@ export function createApp(db, options = {}) {
         .filter(Boolean),
     );
   const auth = createAuth(db, options);
+  async function mutationKeys(req) {
+    const keys = [];
+    if (req.user) keys.push(`host:${req.user.id}`);
+    if (req.params.userId) keys.push("accounts", `host:${req.params.userId}`);
+    if (req.params.id) keys.push(`event:${req.params.id}`);
+    if (req.params.slug) {
+      const row = await db
+        .prepare("SELECT id, owner_id FROM events WHERE slug = $1")
+        .get(req.params.slug);
+      if (row) {
+        keys.push(`event:${row.id}`);
+        if (row.owner_id) keys.push(`host:${row.owner_id}`);
+      }
+    }
+    if (req.body?.token && typeof req.body.token === "string")
+      keys.push(`player:${hash(req.body.token)}`);
+    return keys;
+  }
   const positive = (value, fallback) =>
     Number.isSafeInteger(Number(value)) && Number(value) > 0
       ? Number(value)
@@ -135,43 +154,59 @@ export function createApp(db, options = {}) {
     res.set("X-Content-Type-Options", "nosniff");
     if (!["GET", "HEAD"].includes(req.method)) {
       const origin = req.get("origin");
-      if (origin && new URL(origin).host !== req.get("host"))
-        return next(fail(403, "Request origin is not allowed."));
+      if (origin) {
+        try {
+          if (new URL(origin).host !== req.get("host")) throw new Error();
+        } catch {
+          return next(fail(403, "Request origin is not allowed."));
+        }
+      }
       if (!req.is("application/json"))
         return next(fail(415, "Send JSON data."));
     }
     next();
   });
 
-  const limits = new Map();
   function rateLimit(bucket, max) {
-    return (req, _res, next) => {
+    return async (req, res, next) => {
       const now = Date.now();
-      if (limits.size > 10000)
-        for (const [key, value] of limits)
-          if (value.until < now) limits.delete(key);
-      const key = `${bucket}:${req.user?.id ?? req.ip}`;
-      const value = limits.get(key);
-      if (!value || value.until < now)
-        limits.set(key, { count: 1, until: now + 60000 });
-      else if (++value.count > max)
+      const forwarded =
+        process.env.VERCEL === "1"
+          ? req.get("x-forwarded-for")?.split(",")[0].trim()
+          : null;
+      const ip = forwarded && isIP(forwarded) ? forwarded : req.ip;
+      const key = hash(`${bucket}:${req.user?.id ?? ip}`);
+      const value = await db
+        .prepare(
+          `INSERT INTO rate_limits (key, count, expires) VALUES ($1, 1, $2)
+        ON CONFLICT (key) DO UPDATE SET
+          count = CASE WHEN rate_limits.expires <= $3 THEN 1 ELSE rate_limits.count + 1 END,
+          expires = CASE WHEN rate_limits.expires <= $3 THEN $2 ELSE rate_limits.expires END
+        RETURNING count`,
+        )
+        .get(key, now + 60000, now);
+      if (value.count > max) {
+        res.set("Retry-After", "60");
         return next(
           fail(429, "Too many requests. Please try again in a minute."),
         );
+      }
       next();
     };
   }
-  const ownedEvent = (req) => {
-    const row = db
-      .prepare("SELECT * FROM events WHERE id = ? AND owner_id = ? AND id != ?")
+  const ownedEvent = async (req) => {
+    const row = await db
+      .prepare(
+        "SELECT * FROM events WHERE id = $1 AND owner_id = $2 AND id != $3",
+      )
       .get(req.params.id, req.user.id, DEMO_ID);
     if (!row) throw fail(404, "This event could not be found.");
     return { ...row, config: JSON.parse(row.config) };
   };
-  function checkEventLimit(userId, existingId = null) {
-    const counts = db
+  async function checkEventLimit(userId, existingId = null) {
+    const counts = await db
       .prepare(
-        "SELECT COUNT(*) AS total, COALESCE(SUM(status != 'closed'), 0) AS active FROM events WHERE owner_id = ? AND id != ?",
+        "SELECT COUNT(*)::integer AS total, COUNT(*) FILTER (WHERE status != 'closed')::integer AS active FROM events WHERE owner_id = $1 AND id != $2",
       )
       .get(userId, existingId || "");
     if (!existingId && counts.total >= maxEvents)
@@ -185,41 +220,43 @@ export function createApp(db, options = {}) {
         `You can have ${maxActiveEvents} active events. End an event before adding or reopening another.`,
       );
   }
-  const eventBy = (field, value) => {
+  const eventBy = async (field, value) => {
     if (field === "id" && value === DEMO_ID)
       throw fail(404, "This event could not be found.");
-    const row = db
-      .prepare(`SELECT * FROM events WHERE ${field} = ?`)
+    const row = await db
+      .prepare(`SELECT * FROM events WHERE ${field} = $1`)
       .get(value);
     if (!row) throw fail(404, "This event could not be found.");
     return { ...row, config: JSON.parse(row.config) };
   };
-  const publicEvent = (slug) => {
-    const event = eventBy("slug", slug);
-    if (event.id === DEMO_ID) pruneDemoAttempts(db);
-    else if (
-      !db
-        .prepare("SELECT id FROM users WHERE id = ? AND status = 'active'")
-        .get(event.owner_id)
+  const publicEvent = async (slug) => {
+    const event = await eventBy("slug", slug);
+    if (
+      event.id !== DEMO_ID &&
+      !(await db
+        .prepare("SELECT id FROM users WHERE id = $1 AND status = 'active'")
+        .get(event.owner_id))
     )
       throw fail(404, "This event could not be found.");
     if (event.status === "draft")
       throw fail(404, "This event is not open yet.");
     return event;
   };
-  const stats = (id) =>
-    db
+  const stats = async (id) =>
+    await db
       .prepare(
-        "SELECT COUNT(*) AS players, COALESCE(SUM(completed), 0) AS finished FROM attempts WHERE event_id = ?",
+        "SELECT COUNT(*)::integer AS players, COALESCE(SUM(completed), 0)::integer AS finished FROM attempts WHERE event_id = $1",
       )
       .get(id);
-  const attemptFor = (req, event) => {
+  const attemptFor = async (req, event) => {
     const token = req.get("x-player-token");
     const attempt =
       token &&
-      db
-        .prepare("SELECT * FROM attempts WHERE token = ? AND event_id = ?")
-        .get(hash(token), event.id);
+      (await db
+        .prepare(
+          "SELECT * FROM attempts WHERE token = $1 AND event_id = $2 AND (event_id != 'public-demo' OR created > CURRENT_TIMESTAMP - INTERVAL '24 hours')",
+        )
+        .get(hash(token), event.id));
     if (!attempt) throw fail(401, "Join this event to start playing.");
     return { ...attempt, answers: JSON.parse(attempt.answers) };
   };
@@ -249,10 +286,10 @@ export function createApp(db, options = {}) {
         : {}),
     };
   }
-  function leaderboard(event, includeHidden = false) {
-    const rows = db
+  async function leaderboard(event, includeHidden = false) {
+    const rows = await db
       .prepare(
-        "SELECT id, name, score, hidden FROM attempts WHERE event_id = ? AND completed = 1 AND (? = 1 OR hidden = 0) ORDER BY score DESC, created ASC, id ASC",
+        "SELECT id, name, score, hidden FROM attempts WHERE event_id = $1 AND completed = 1 AND ($2 = 1 OR hidden = 0) ORDER BY score DESC, created ASC, id ASC",
       )
       .all(event.id, Number(includeHidden));
     let rank = 0;
@@ -262,14 +299,27 @@ export function createApp(db, options = {}) {
     });
   }
 
-  app.get("/api/health", (_req, res) => {
-    db.prepare("SELECT 1").get();
+  app.get("/api/health", async (_req, res) => {
+    await db.prepare("SELECT 1 FROM schema_migrations LIMIT 1").get();
+    res.json({ ok: true });
+  });
+  app.get("/api/cron/cleanup", async (req, res) => {
+    const secret = options.cronSecret ?? process.env.CRON_SECRET;
+    if (
+      !secret ||
+      !timingSafeEqual(
+        Buffer.from(hash(req.get("authorization") || "")),
+        Buffer.from(hash(`Bearer ${secret}`)),
+      )
+    )
+      throw fail(401, "Unauthorized.");
+    await pruneDemoAttempts(db);
     res.json({ ok: true });
   });
   auth.routes(app, rateLimit);
 
-  app.get("/api/events/:slug", (req, res) => {
-    const event = publicEvent(req.params.slug);
+  app.get("/api/events/:slug", async (req, res) => {
+    const event = await publicEvent(req.params.slug);
     const { questions, ...config } = event.config;
     res.json({
       id: event.id,
@@ -280,285 +330,396 @@ export function createApp(db, options = {}) {
       isDemo: event.id === DEMO_ID,
     });
   });
-  app.get("/api/events/:slug/leaderboard", (req, res) => {
-    const event = publicEvent(req.params.slug);
+  app.get("/api/events/:slug/leaderboard", async (req, res) => {
+    const event = await publicEvent(req.params.slug);
     if (event.id === DEMO_ID)
       throw fail(404, "The demo does not have a shared leaderboard.");
     res.json({
-      rows: leaderboard(event),
+      rows: await leaderboard(event),
       total: event.config.questions.length,
-      ...stats(event.id),
+      ...(await stats(event.id)),
     });
   });
-  app.post("/api/events/:slug/join", rateLimit("join", 600), (req, res) => {
-    const event = publicEvent(req.params.slug);
-    if (event.status !== "live")
-      throw fail(
-        409,
-        "This event has ended. You can still see the leaderboard.",
-      );
-    const token = clean(req.body.token, 64, "Player token");
-    if (!/^[a-f0-9]{64}$/.test(token)) throw fail(400, "Invalid player token.");
-    const existing = db
-      .prepare("SELECT * FROM attempts WHERE token = ?")
-      .get(hash(token));
-    if (existing) {
-      if (existing.event_id !== event.id)
-        throw fail(409, "This player token belongs to another event.");
-      return res.json(
-        progress({ ...existing, answers: JSON.parse(existing.answers) }, event),
-      );
-    }
-    const name = clean(req.body.name, 32, "Display name");
-    const id = randomUUID();
-    db.prepare(
-      "INSERT INTO attempts (id, event_id, token, name) VALUES (?, ?, ?, ?)",
-    ).run(id, event.id, hash(token), name);
-    db.prepare("UPDATE events SET locked = 1 WHERE id = ?").run(event.id);
-    res
-      .status(201)
-      .json(progress({ id, name, answers: [], completed: false }, event));
+  app.post(
+    "/api/events/:slug/join",
+    rateLimit("join", 600),
+    atomicRoute(
+      db,
+      async (req, res) => {
+        const event = await publicEvent(req.params.slug);
+        if (event.status !== "live")
+          throw fail(
+            409,
+            "This event has ended. You can still see the leaderboard.",
+          );
+        const token = clean(req.body.token, 64, "Player token");
+        if (!/^[a-f0-9]{64}$/.test(token))
+          throw fail(400, "Invalid player token.");
+        await db
+          .prepare(
+            "DELETE FROM attempts WHERE token = $1 AND event_id = 'public-demo' AND created <= CURRENT_TIMESTAMP - INTERVAL '24 hours'",
+          )
+          .run(hash(token));
+        const existing = await db
+          .prepare("SELECT * FROM attempts WHERE token = $1")
+          .get(hash(token));
+        if (existing) {
+          if (existing.event_id !== event.id)
+            throw fail(409, "This player token belongs to another event.");
+          return res.json(
+            progress(
+              { ...existing, answers: JSON.parse(existing.answers) },
+              event,
+            ),
+          );
+        }
+        const name = clean(req.body.name, 32, "Display name");
+        const id = randomUUID();
+        await db
+          .prepare(
+            "INSERT INTO attempts (id, event_id, token, name) VALUES ($1, $2, $3, $4)",
+          )
+          .run(id, event.id, hash(token), name);
+        await db
+          .prepare("UPDATE events SET locked = 1 WHERE id = $1")
+          .run(event.id);
+        res
+          .status(201)
+          .json(progress({ id, name, answers: [], completed: false }, event));
+      },
+      mutationKeys,
+    ),
+  );
+  app.get("/api/events/:slug/attempt", async (req, res) => {
+    const event = await publicEvent(req.params.slug);
+    res.json(progress(await attemptFor(req, event), event));
   });
-  app.get("/api/events/:slug/attempt", (req, res) => {
-    const event = publicEvent(req.params.slug);
-    res.json(progress(attemptFor(req, event), event));
-  });
-  app.post("/api/events/:slug/answer", (req, res) => {
-    const event = publicEvent(req.params.slug);
-    if (event.status !== "live")
-      throw fail(409, "This event has ended. Your previous answers are saved.");
-    const attempt = attemptFor(req, event);
-    if (attempt.completed) return res.json(progress(attempt, event));
-    const q = event.config.questions[attempt.answers.length];
-    if (req.body.questionId !== q.id)
-      throw fail(
-        409,
-        "This question was already answered. Refresh to continue.",
-      );
-    if (
-      !Number.isInteger(req.body.answer) ||
-      req.body.answer < 0 ||
-      req.body.answer > 3
-    )
-      throw fail(400, "Choose an answer.");
-    attempt.answers.push(req.body.answer);
-    attempt.score += Number(req.body.answer === q.correct);
-    attempt.completed = Number(
-      attempt.answers.length === event.config.questions.length,
-    );
-    db.prepare(
-      "UPDATE attempts SET answers = ?, score = ?, completed = ? WHERE id = ?",
-    ).run(
-      JSON.stringify(attempt.answers),
-      attempt.score,
-      attempt.completed,
-      attempt.id,
-    );
-    res.json(progress(attempt, event));
-  });
+  app.post(
+    "/api/events/:slug/answer",
+    atomicRoute(
+      db,
+      async (req, res) => {
+        const event = await publicEvent(req.params.slug);
+        if (event.status !== "live")
+          throw fail(
+            409,
+            "This event has ended. Your previous answers are saved.",
+          );
+        const attempt = await attemptFor(req, event);
+        if (attempt.completed) return res.json(progress(attempt, event));
+        const q = event.config.questions[attempt.answers.length];
+        if (req.body.questionId !== q.id)
+          throw fail(
+            409,
+            "This question was already answered. Refresh to continue.",
+          );
+        if (
+          !Number.isInteger(req.body.answer) ||
+          req.body.answer < 0 ||
+          req.body.answer > 3
+        )
+          throw fail(400, "Choose an answer.");
+        attempt.answers.push(req.body.answer);
+        attempt.score += Number(req.body.answer === q.correct);
+        attempt.completed = Number(
+          attempt.answers.length === event.config.questions.length,
+        );
+        await db
+          .prepare(
+            "UPDATE attempts SET answers = $1, score = $2, completed = $3 WHERE id = $4",
+          )
+          .run(
+            JSON.stringify(attempt.answers),
+            attempt.score,
+            attempt.completed,
+            attempt.id,
+          );
+        res.json(progress(attempt, event));
+      },
+      mutationKeys,
+    ),
+  );
 
   app.use("/api/admin", auth.requireUser);
   app.get("/api/admin/limits", (req, res) =>
     res.json({ maxActiveEvents, maxEvents, retentionDays }),
   );
-  app.get("/api/admin/events", (req, res) =>
+  app.get("/api/admin/events", async (req, res) =>
     res.json(
-      db
-        .prepare(
-          "SELECT * FROM events WHERE owner_id = ? AND id != ? ORDER BY created DESC, id DESC",
-        )
-        .all(req.user.id, DEMO_ID)
-        .map((e) => ({ ...e, config: JSON.parse(e.config), ...stats(e.id) })),
+      await Promise.all(
+        (
+          await db
+            .prepare(
+              "SELECT * FROM events WHERE owner_id = $1 AND id != $2 ORDER BY created DESC, id DESC",
+            )
+            .all(req.user.id, DEMO_ID)
+        ).map(async (e) => ({
+          ...e,
+          config: JSON.parse(e.config),
+          ...(await stats(e.id)),
+        })),
+      ),
     ),
   );
-  app.post("/api/admin/events", rateLimit("create-event", 10), (req, res) => {
-    checkEventLimit(req.user.id);
-    const name = clean(req.body.name, 80, "Event name");
-    const starter = template(validatePartners(req.body.partnerNames));
-    const id = randomUUID();
-    const stem =
-      name
-        .toLowerCase()
-        .replace(/&/g, "and")
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-|-$/g, "")
-        .slice(0, 55) || "wedding";
-    const slug = `${stem}-${id.slice(0, 6)}`;
-    const config = {
-      ...starter,
-      name,
-      date: "",
-      venue: "",
-      image: "",
-      welcome: "Raise a glass and test your knowledge of the happy couple.",
-      questions: [],
-    };
-    if (req.body.template !== false) config.questions = starter.questions;
-    db.prepare(
-      "INSERT INTO events (id, slug, status, config, owner_id, retention_days) VALUES (?, ?, ?, ?, ?, ?)",
-    ).run(
-      id,
-      slug,
-      "draft",
-      JSON.stringify(config),
-      req.user.id,
-      retentionDays,
-    );
-    res
-      .status(201)
-      .json({ id, slug, status: "draft", config, players: 0, finished: 0 });
+  app.post(
+    "/api/admin/events",
+    rateLimit("create-event", 10),
+    atomicRoute(
+      db,
+      async (req, res) => {
+        await checkEventLimit(req.user.id);
+        const name = clean(req.body.name, 80, "Event name");
+        const starter = template(validatePartners(req.body.partnerNames));
+        const id = randomUUID();
+        const stem =
+          name
+            .toLowerCase()
+            .replace(/&/g, "and")
+            .replace(/[^a-z0-9]+/g, "-")
+            .replace(/^-|-$/g, "")
+            .slice(0, 55) || "wedding";
+        const slug = `${stem}-${id.slice(0, 6)}`;
+        const config = {
+          ...starter,
+          name,
+          date: "",
+          venue: "",
+          image: "",
+          welcome: "Raise a glass and test your knowledge of the happy couple.",
+          questions: [],
+        };
+        if (req.body.template !== false) config.questions = starter.questions;
+        await db
+          .prepare(
+            "INSERT INTO events (id, slug, status, config, owner_id, retention_days) VALUES ($1, $2, $3, $4, $5, $6)",
+          )
+          .run(
+            id,
+            slug,
+            "draft",
+            JSON.stringify(config),
+            req.user.id,
+            retentionDays,
+          );
+        res
+          .status(201)
+          .json({ id, slug, status: "draft", config, players: 0, finished: 0 });
+      },
+      mutationKeys,
+    ),
+  );
+  app.get("/api/admin/events/:id", async (req, res) => {
+    const event = await ownedEvent(req);
+    res.json({ ...event, ...(await stats(event.id)) });
   });
-  app.get("/api/admin/events/:id", (req, res) => {
-    const event = ownedEvent(req);
-    res.json({ ...event, ...stats(event.id) });
-  });
-  app.put("/api/admin/events/:id", (req, res) => {
-    const event = ownedEvent(req);
-    const config = validateConfig(req.body.config, event.config);
-    const status = req.body.status;
-    if (!["draft", "live", "closed"].includes(status))
-      throw fail(400, "Invalid event status.");
-    if (event.status === "closed" && status !== "closed")
-      checkEventLimit(req.user.id, event.id);
-    if (event.locked || stats(event.id).players) {
-      if (
-        JSON.stringify(config.questions) !==
-        JSON.stringify(event.config.questions)
-      )
-        throw fail(
-          409,
-          "Questions are locked once a guest has joined. Duplicate the event to make a new game.",
-        );
-      if (status === "draft")
-        throw fail(
-          409,
-          "An event with players cannot return to draft. Close it instead.",
-        );
-    }
-    const closedAt = status === "closed" ? event.closed_at || Date.now() : null;
-    db.prepare(
-      "UPDATE events SET config = ?, status = ?, closed_at = ? WHERE id = ? AND owner_id = ?",
-    ).run(JSON.stringify(config), status, closedAt, event.id, req.user.id);
-    res.json({
-      ...event,
-      config,
-      status,
-      closed_at: closedAt,
-      ...stats(event.id),
-    });
-  });
+  app.put(
+    "/api/admin/events/:id",
+    atomicRoute(
+      db,
+      async (req, res) => {
+        const event = await ownedEvent(req);
+        const config = validateConfig(req.body.config, event.config);
+        const status = req.body.status;
+        if (!["draft", "live", "closed"].includes(status))
+          throw fail(400, "Invalid event status.");
+        if (event.status === "closed" && status !== "closed")
+          await checkEventLimit(req.user.id, event.id);
+        if (event.locked || (await stats(event.id)).players) {
+          if (
+            JSON.stringify(config.questions) !==
+            JSON.stringify(event.config.questions)
+          )
+            throw fail(
+              409,
+              "Questions are locked once a guest has joined. Duplicate the event to make a new game.",
+            );
+          if (status === "draft")
+            throw fail(
+              409,
+              "An event with players cannot return to draft. Close it instead.",
+            );
+        }
+        const closedAt =
+          status === "closed" ? event.closed_at || Date.now() : null;
+        await db
+          .prepare(
+            "UPDATE events SET config = $1, status = $2, closed_at = $3 WHERE id = $4 AND owner_id = $5",
+          )
+          .run(JSON.stringify(config), status, closedAt, event.id, req.user.id);
+        res.json({
+          ...event,
+          config,
+          status,
+          closed_at: closedAt,
+          ...(await stats(event.id)),
+        });
+      },
+      mutationKeys,
+    ),
+  );
   app.post(
     "/api/admin/events/:id/duplicate",
     rateLimit("create-event", 10),
-    (req, res) => {
-      const event = ownedEvent(req);
-      checkEventLimit(req.user.id);
-      const id = randomUUID();
-      const config = {
-        ...event.config,
-        name: `${event.config.name.slice(0, 73)} (copy)`,
-      };
-      db.prepare(
-        "INSERT INTO events (id, slug, status, config, owner_id, retention_days) VALUES (?, ?, ?, ?, ?, ?)",
-      ).run(
-        id,
-        `${event.slug.slice(0, 55)}-${id.slice(0, 6)}`,
-        "draft",
-        JSON.stringify(config),
-        req.user.id,
-        retentionDays,
-      );
-      res.status(201).json({ id });
-    },
+    atomicRoute(
+      db,
+      async (req, res) => {
+        const event = await ownedEvent(req);
+        await checkEventLimit(req.user.id);
+        const id = randomUUID();
+        const config = {
+          ...event.config,
+          name: `${event.config.name.slice(0, 73)} (copy)`,
+        };
+        await db
+          .prepare(
+            "INSERT INTO events (id, slug, status, config, owner_id, retention_days) VALUES ($1, $2, $3, $4, $5, $6)",
+          )
+          .run(
+            id,
+            `${event.slug.slice(0, 55)}-${id.slice(0, 6)}`,
+            "draft",
+            JSON.stringify(config),
+            req.user.id,
+            retentionDays,
+          );
+        res.status(201).json({ id });
+      },
+      mutationKeys,
+    ),
   );
-  app.delete("/api/admin/events/:id", (req, res) => {
-    const event = ownedEvent(req);
-    db.prepare("DELETE FROM events WHERE id = ? AND owner_id = ?").run(
-      event.id,
-      req.user.id,
-    );
-    res.json({ ok: true });
-  });
-  app.get("/api/admin/events/:id/results", (req, res) => {
-    const event = ownedEvent(req);
+  app.delete(
+    "/api/admin/events/:id",
+    atomicRoute(
+      db,
+      async (req, res) => {
+        const event = await ownedEvent(req);
+        await db
+          .prepare("DELETE FROM events WHERE id = $1 AND owner_id = $2")
+          .run(event.id, req.user.id);
+        res.json({ ok: true });
+      },
+      mutationKeys,
+    ),
+  );
+  app.get("/api/admin/events/:id/results", async (req, res) => {
+    const event = await ownedEvent(req);
     res.json({
-      rows: leaderboard(event, true),
+      rows: await leaderboard(event, true),
       total: event.config.questions.length,
-      ...stats(event.id),
+      ...(await stats(event.id)),
     });
   });
-  app.put("/api/admin/events/:id/results/:attemptId", (req, res) => {
-    const event = ownedEvent(req);
-    if (typeof req.body.hidden !== "boolean")
-      throw fail(400, "Choose whether to hide this result.");
-    const result = db
-      .prepare("UPDATE attempts SET hidden = ? WHERE id = ? AND event_id = ?")
-      .run(Number(req.body.hidden), req.params.attemptId, event.id);
-    if (!result.changes) throw fail(404, "This result could not be found.");
-    res.json({ ok: true });
-  });
-  app.post("/api/events/:slug/report", rateLimit("report", 5), (req, res) => {
-    const event = publicEvent(req.params.slug);
-    if (event.id === DEMO_ID) throw fail(400, "The demo cannot be reported.");
-    const reason = clean(req.body.reason, 500, "Report details");
-    db.prepare(
-      "INSERT INTO reports (id, event_id, reason) VALUES (?, ?, ?)",
-    ).run(randomUUID(), event.id, reason);
-    res.json({ ok: true });
-  });
+  app.put(
+    "/api/admin/events/:id/results/:attemptId",
+    atomicRoute(
+      db,
+      async (req, res) => {
+        const event = await ownedEvent(req);
+        if (typeof req.body.hidden !== "boolean")
+          throw fail(400, "Choose whether to hide this result.");
+        const result = await db
+          .prepare(
+            "UPDATE attempts SET hidden = $1 WHERE id = $2 AND event_id = $3",
+          )
+          .run(Number(req.body.hidden), req.params.attemptId, event.id);
+        if (!result.changes) throw fail(404, "This result could not be found.");
+        res.json({ ok: true });
+      },
+      mutationKeys,
+    ),
+  );
+  app.post(
+    "/api/events/:slug/report",
+    rateLimit("report", 5),
+    atomicRoute(
+      db,
+      async (req, res) => {
+        const event = await publicEvent(req.params.slug);
+        if (event.id === DEMO_ID)
+          throw fail(400, "The demo cannot be reported.");
+        const reason = clean(req.body.reason, 500, "Report details");
+        await db
+          .prepare(
+            "INSERT INTO reports (id, event_id, reason) VALUES ($1, $2, $3)",
+          )
+          .run(randomUUID(), event.id, reason);
+        res.json({ ok: true });
+      },
+      mutationKeys,
+    ),
+  );
   app.use("/api/operator", auth.requireOperator);
-  app.get("/api/operator/users", (req, res) => {
+  app.get("/api/operator/users", async (req, res) => {
     const query =
       typeof req.query.q === "string" ? req.query.q.slice(0, 100) : "";
     res.json(
-      db
+      await db
         .prepare(
-          "SELECT users.id, email, name, role, users.status, COUNT(events.id) AS events FROM users LEFT JOIN events ON owner_id = users.id WHERE email LIKE ? OR name LIKE ? GROUP BY users.id ORDER BY users.id DESC LIMIT 200",
+          "SELECT users.id, email, name, role, users.status, COUNT(events.id)::integer AS events FROM users LEFT JOIN events ON owner_id = users.id WHERE email ILIKE $1 OR name ILIKE $2 GROUP BY users.id ORDER BY users.id DESC LIMIT 200",
         )
         .all(`%${query}%`, `%${query}%`),
     );
   });
-  app.put("/api/operator/users/:userId", (req, res) => {
-    const id = Number(req.params.userId);
-    if (id === req.user.id)
-      throw fail(400, "You cannot suspend your own account.");
-    if (!["active", "suspended"].includes(req.body.status))
-      throw fail(400, "Invalid account status.");
-    const user = db.prepare("SELECT id, role FROM users WHERE id = ?").get(id);
-    if (!user) throw fail(404, "Account not found.");
-    if (user.role === "operator")
-      throw fail(
-        403,
-        "Operator accounts must be managed by the server administrator.",
-      );
-    db.prepare("UPDATE users SET status = ? WHERE id = ?").run(
-      req.body.status,
-      id,
-    );
-    if (req.body.status === "suspended") {
-      db.prepare("DELETE FROM sessions WHERE user_id = ?").run(id);
-      db.prepare("DELETE FROM auth_challenges WHERE user_id = ?").run(id);
-    }
-    res.json({ ok: true });
-  });
-  app.get("/api/operator/reports", (_req, res) =>
+  app.put(
+    "/api/operator/users/:userId",
+    atomicRoute(
+      db,
+      async (req, res) => {
+        const id = Number(req.params.userId);
+        if (id === req.user.id)
+          throw fail(400, "You cannot suspend your own account.");
+        if (!["active", "suspended"].includes(req.body.status))
+          throw fail(400, "Invalid account status.");
+        const user = await db
+          .prepare("SELECT id, role FROM users WHERE id = $1")
+          .get(id);
+        if (!user) throw fail(404, "Account not found.");
+        if (user.role === "operator")
+          throw fail(
+            403,
+            "Operator accounts must be managed by the server administrator.",
+          );
+        await db
+          .prepare("UPDATE users SET status = $1 WHERE id = $2")
+          .run(req.body.status, id);
+        if (req.body.status === "suspended") {
+          await db.prepare("DELETE FROM sessions WHERE user_id = $1").run(id);
+          await db
+            .prepare("DELETE FROM auth_challenges WHERE user_id = $1")
+            .run(id);
+        }
+        res.json({ ok: true });
+      },
+      mutationKeys,
+    ),
+  );
+  app.get("/api/operator/reports", async (_req, res) =>
     res.json(
-      db
+      await db
         .prepare(
-          "SELECT reports.*, events.slug, events.owner_id, json_extract(events.config, '$.name') AS event_name FROM reports JOIN events ON events.id = reports.event_id ORDER BY reports.status, reports.created DESC LIMIT 200",
+          "SELECT reports.*, events.slug, events.owner_id, events.config::jsonb ->> 'name' AS event_name FROM reports JOIN events ON events.id = reports.event_id ORDER BY reports.status, reports.created DESC LIMIT 200",
         )
         .all(),
     ),
   );
-  app.put("/api/operator/reports/:reportId", (req, res) => {
-    if (
-      !db
-        .prepare("UPDATE reports SET status = 'reviewed' WHERE id = ?")
-        .run(req.params.reportId).changes
-    )
-      throw fail(404, "Report not found.");
-    res.json({ ok: true });
-  });
+  app.put(
+    "/api/operator/reports/:reportId",
+    atomicRoute(
+      db,
+      async (req, res) => {
+        if (
+          !(
+            await db
+              .prepare("UPDATE reports SET status = 'reviewed' WHERE id = $1")
+              .run(req.params.reportId)
+          ).changes
+        )
+          throw fail(404, "Report not found.");
+        res.json({ ok: true });
+      },
+      mutationKeys,
+    ),
+  );
   app.use("/api", (_req, _res, next) => next(fail(404, "Not found.")));
   app.use((err, _req, res, _next) => {
     if (!err.status || err.status >= 500) console.error(err);

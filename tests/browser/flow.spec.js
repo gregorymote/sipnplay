@@ -132,6 +132,7 @@ test("host configures a wedding and guests complete trivia across devices", asyn
   page,
   browser,
 }) => {
+  test.setTimeout(120000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.setViewportSize({ width: 1440, height: 1000 });
@@ -424,13 +425,13 @@ test("host configures a wedding and guests complete trivia across devices", asyn
     .click();
   await expect(page.locator(".score-list")).toContainText("Hidden");
   await expect(otherPage.locator(".score-list")).toHaveCount(0, {
-    timeout: 8000,
+    timeout: 20000,
   });
   await page
     .getByRole("button", { name: "Show Olivia on leaderboard" })
     .click();
   await expect(otherPage.locator(".score-list")).toContainText("Olivia", {
-    timeout: 8000,
+    timeout: 20000,
   });
   await page.getByRole("button", { name: /Questions\s*2/ }).click();
   // Reload event details to reflect guests who joined since this editor opened.
