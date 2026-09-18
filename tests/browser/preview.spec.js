@@ -28,6 +28,9 @@ test("private preview includes unsaved edits and plays without persisting attemp
     if (route.request().method() !== "GET") writes++;
     return route.fulfill({ json: event });
   });
+  await page.route("**/api/admin/events/preview-test/guestbook", (route) =>
+    route.fulfill({ json: { entries: [] } }),
+  );
   await page.route("**/api/events/**", (route) => {
     guestRequests++;
     return route.fulfill({ status: 404, json: { error: "Private draft" } });
@@ -40,6 +43,8 @@ test("private preview includes unsaved edits and plays without persisting attemp
   await page
     .getByLabel("Introduction heading", { exact: true })
     .fill("A little preview.");
+  await page.getByRole("button", { name: "Guest book", exact: true }).click();
+  await page.getByRole("checkbox", { name: /Guest book/ }).check();
   await page.getByRole("button", { name: "Branding", exact: true }).click();
   await page.getByRole("button", { name: "Color", exact: true }).click();
   await page.getByRole("radio", { name: "Botanical", exact: true }).check();
@@ -71,6 +76,12 @@ test("private preview includes unsaved edits and plays without persisting attemp
   await preview.getByRole("button", { name: "See my score" }).click();
   await expect(preview.locator(".big-score")).toHaveText("2/2");
   await expect(preview.locator(".score-list")).toContainText("Test guest");
+  await preview.getByRole("button", { name: "Leave a note" }).click();
+  await preview
+    .getByLabel("Your note", { exact: true })
+    .fill("Cheers to you both!");
+  await preview.getByRole("button", { name: "Send note" }).click();
+  await expect(preview.getByText("Preview note saved")).toBeVisible();
   await preview.getByRole("button", { name: "Review your answers" }).click();
   await expect(preview.locator(".review-item")).toHaveCount(2);
   await page.keyboard.press("Escape");

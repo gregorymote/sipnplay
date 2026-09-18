@@ -15,7 +15,7 @@ test("migrations are concurrent-safe and failed transactions roll back", async (
   await Promise.all([migrate(db), migrate(sibling)]);
   assert.equal(
     (await db.prepare("SELECT COUNT(*) AS n FROM schema_migrations").get()).n,
-    1,
+    2,
   );
   await assert.rejects(
     db.transaction(async () => {

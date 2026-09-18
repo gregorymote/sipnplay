@@ -90,6 +90,7 @@ export function template(partnerNames = ["Emma", "James"]) {
     theme: "garden",
     image: "/images/wedding.jpg",
     gameType: "trivia",
+    guestbookEnabled: false,
     questions: questions.map((q) => ({
       ...q,
       prompt: personalize(q.prompt),

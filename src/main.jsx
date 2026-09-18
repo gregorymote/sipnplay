@@ -18,6 +18,7 @@ import { eventCopy, editableCopyFields } from "../shared/event-copy.js";
 import { selectedCover, coverStyle } from "../shared/covers.js";
 import CoverArt from "./CoverArt.jsx";
 import CoverPicker from "./CoverPicker.jsx";
+import { GuestNote, GuestBookManager } from "./GuestBook.jsx";
 import { demoLeaderboard } from "./demo-leaderboard.js";
 import {
   ArrowLeft,
@@ -53,6 +54,7 @@ import {
   Flag,
   Share2,
   RotateCcw,
+  BookOpen,
 } from "lucide-react";
 import QRCode from "qrcode";
 import "./styles.css";
@@ -936,6 +938,13 @@ function Guest({ slug: suppliedSlug, previewEvent, routeView = "welcome" }) {
             </div>
             <p className="score-caption">correct answers</p>
             <p className="result-message">{event.closing}</p>
+            {event.guestbookEnabled && !event.isDemo && (
+              <GuestNote
+                slug={slug}
+                token={previewEvent ? null : getToken()}
+                preview={Boolean(previewEvent)}
+              />
+            )}
             <button
               className="button secondary"
               onClick={() => setReview(!review)}
@@ -1733,6 +1742,7 @@ function Editor({ id, onBack, onOpen, tab, onTab, dirtyRef }) {
             ["questions", ListChecks, "Questions"],
             ["branding", Heart, "Branding"],
             ["results", Trophy, "Results"],
+            ["guestbook", BookOpen, "Guest book"],
           ].map(([key, Icon, label]) => (
             <button
               key={key}
@@ -2137,12 +2147,19 @@ function Editor({ id, onBack, onOpen, tab, onTab, dirtyRef }) {
           <Leaderboard adminId={id} />
         </div>
       )}
+      {tab === "guestbook" && (
+        <GuestBookManager
+          id={id}
+          enabled={Boolean(c.guestbookEnabled)}
+          onEnabledChange={(enabled) => update("guestbookEnabled", enabled)}
+        />
+      )}
       {share && <Share event={event} onClose={() => setShare(false)} />}
       {deleting && (
         <Modal title="Delete this event?" onClose={() => setDeleting(false)}>
           <p>
-            “{c.name}” and all {event.players} guest results will be permanently
-            deleted.
+            “{c.name}”, its guest book, and all {event.players} guest results
+            will be permanently deleted.
           </p>
           <div className="modal-actions">
             <button
@@ -2349,7 +2366,9 @@ function NotFound() {
 function ManageRoute() {
   const { tab } = useParams();
   return tab &&
-    !["details", "questions", "branding", "results"].includes(tab) ? (
+    !["details", "questions", "branding", "results", "guestbook"].includes(
+      tab,
+    ) ? (
     <NotFound />
   ) : (
     <ManageWorkspace />

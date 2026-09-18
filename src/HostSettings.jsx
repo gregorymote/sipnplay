@@ -98,9 +98,9 @@ export function AccountSettings({ auth, onRefresh }) {
       <section className="settings-section">
         <h2>Delete account</h2>
         <p>
-          This permanently deletes your account, events, and all guest results.
-          Export any results you want to keep first. A sign-in within the last
-          10 minutes is required.
+          This permanently deletes your account, events, guest results, and
+          guest book notes. Export any results you want to keep first. A sign-in
+          within the last 10 minutes is required.
         </p>
         <form onSubmit={remove}>
           <label className="field">

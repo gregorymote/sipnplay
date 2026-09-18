@@ -33,7 +33,7 @@ New events ask for an event title and each partner's name separately. The 10 sta
 - `/e/:slug/leaderboard`, `/e/:slug/play`, `/e/:slug/results`: route-driven guest views with refresh and browser back/forward support. Play/results routes require the current browser's attempt; finished players cannot restart through `/play`.
 - `/manage`: redirects to `/manage/events`.
 - `/manage/events`: the authenticated host event dashboard.
-- `/manage/events/:id/details`, `/questions`, `/branding`, `/results`: individual editor tabs, with refresh, bookmarks, and browser back/forward support.
+- `/manage/events/:id/details`, `/questions`, `/branding`, `/results`, `/guestbook`: individual editor tabs, with refresh, bookmarks, and browser back/forward support.
 - `/manage/account`: connected sign-in methods, recent sign-in confirmation, and account deletion.
 - `/operator`: account suspension and abuse reports; available only to designated operators.
 - Old `/admin` links redirect to their new equivalents, preserving deep links. The internal `/api/admin` endpoints retain their existing names and ownership checks.
@@ -60,6 +60,12 @@ Opening a protected editor link while signed out preserves the destination after
 - Account deletion removes owned events, guest results, provider identities, and sessions.
 
 Question sets lock once a guest joins, even after their results expire. Duplicating an event creates a fresh draft without guest results.
+
+## Guest book
+
+Enable the toggle in the event's **Guest book** tab and save changes to invite completed players to leave an optional private note from their results page. It is off by default. Each completed attempt can leave one note of up to 2,000 characters, edit it, or remove it from the same browser. Notes are never included in public leaderboards. The private editor preview supports practice notes without saving them; the public demo does not collect notes.
+
+The event's **Guest book** tab lets its owner read or delete notes and download a plain-text keepsake or CSV for a spreadsheet. Both exports include guest names, notes, and dates; they download directly, with no extra storage service. Turning the toggle off stops new submissions but preserves existing notes. Notes survive trivia-result expiry and remain until deleted individually or with the event/account. Duplicating an event does not copy its notes. Include this separate retention policy in your privacy notice before launch.
 
 ## Google sign-in
 

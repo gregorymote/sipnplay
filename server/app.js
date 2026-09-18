@@ -6,6 +6,11 @@ import { DEMO_ID, pruneDemoAttempts, atomicRoute } from "./store.js";
 import { createAuth } from "./auth.js";
 import { eventCopyFields } from "../shared/event-copy.js";
 import { covers, artworkOptions } from "../shared/covers.js";
+import {
+  GUESTBOOK_MAX_LENGTH,
+  guestbookCsv,
+  guestbookText,
+} from "../shared/guestbook.js";
 
 function validatePartners(names) {
   if (!Array.isArray(names) || names.length !== 2)
@@ -22,6 +27,11 @@ const clean = (value, max, label) => {
 };
 
 function validateConfig(input, existing = {}) {
+  if (
+    input.guestbookEnabled != null &&
+    typeof input.guestbookEnabled !== "boolean"
+  )
+    throw fail(400, "Choose whether to enable the guest book.");
   const pageText = {};
   if (
     input.pageText != null &&
@@ -49,6 +59,8 @@ function validateConfig(input, existing = {}) {
     theme: input.theme,
     image: String(input.image || ""),
     gameType: "trivia",
+    guestbookEnabled:
+      input.guestbookEnabled ?? existing.guestbookEnabled ?? false,
   };
   if (!/^#[0-9a-f]{6}$/i.test(config.accent))
     throw fail(400, "Choose a valid accent color.");
@@ -441,6 +453,109 @@ export function createApp(db, options = {}) {
   );
 
   app.use("/api/admin", auth.requireUser);
+  async function completedGuest(req) {
+    const event = await publicEvent(req.params.slug);
+    if (event.id === DEMO_ID)
+      throw fail(404, "The demo does not have a guest book.");
+    const attempt = await attemptFor(req, event);
+    if (!attempt.completed)
+      throw fail(403, "Finish trivia before signing the guest book.");
+    return { event, attempt };
+  }
+  app.get("/api/events/:slug/guestbook", async (req, res) => {
+    const { event, attempt } = await completedGuest(req);
+    const entry = await db
+      .prepare(
+        "SELECT id, message, created, updated FROM guestbook_entries WHERE event_id = $1 AND attempt_id = $2",
+      )
+      .get(event.id, attempt.id);
+    res.json({ entry: entry || null });
+  });
+  app.put(
+    "/api/events/:slug/guestbook",
+    rateLimit("guestbook", 600),
+    atomicRoute(
+      db,
+      async (req, res) => {
+        const { event, attempt } = await completedGuest(req);
+        if (!event.config.guestbookEnabled)
+          throw fail(409, "This guest book is not accepting notes.");
+        const message = clean(
+          req.body.message,
+          GUESTBOOK_MAX_LENGTH,
+          "Your note",
+        );
+        const entry = await db
+          .prepare(
+            `INSERT INTO guestbook_entries (id, event_id, attempt_id, guest_name, message)
+      VALUES ($1, $2, $3, $4, $5) ON CONFLICT (attempt_id) DO UPDATE SET message = EXCLUDED.message, updated = CURRENT_TIMESTAMP
+      RETURNING id, message, created, updated`,
+          )
+          .get(randomUUID(), event.id, attempt.id, attempt.name, message);
+        res.json({ entry });
+      },
+      mutationKeys,
+    ),
+  );
+  app.delete(
+    "/api/events/:slug/guestbook",
+    rateLimit("guestbook", 600),
+    atomicRoute(
+      db,
+      async (req, res) => {
+        const { event, attempt } = await completedGuest(req);
+        await db
+          .prepare(
+            "DELETE FROM guestbook_entries WHERE event_id = $1 AND attempt_id = $2",
+          )
+          .run(event.id, attempt.id);
+        res.json({ ok: true });
+      },
+      mutationKeys,
+    ),
+  );
+  async function guestbookEntries(eventId) {
+    return db
+      .prepare(
+        "SELECT id, guest_name, message, created, updated FROM guestbook_entries WHERE event_id = $1 ORDER BY created ASC, id ASC",
+      )
+      .all(eventId);
+  }
+  app.get("/api/admin/events/:id/guestbook", async (req, res) => {
+    const event = await ownedEvent(req);
+    res.json({ entries: await guestbookEntries(event.id) });
+  });
+  app.get("/api/admin/events/:id/guestbook/export", async (req, res) => {
+    const event = await ownedEvent(req);
+    const format = req.query.format;
+    if (!["csv", "txt"].includes(format))
+      throw fail(400, "Choose CSV or text format.");
+    const entries = await guestbookEntries(event.id);
+    res.attachment(`guestbook-${event.id}.${format}`);
+    res.type(format === "csv" ? "text/csv" : "text/plain");
+    res.send(
+      format === "csv"
+        ? guestbookCsv(entries)
+        : guestbookText(event.config.name, entries),
+    );
+  });
+  app.delete(
+    "/api/admin/events/:id/guestbook/:entryId",
+    atomicRoute(
+      db,
+      async (req, res) => {
+        const event = await ownedEvent(req);
+        const result = await db
+          .prepare(
+            "DELETE FROM guestbook_entries WHERE event_id = $1 AND id = $2",
+          )
+          .run(event.id, req.params.entryId);
+        if (!result.changes) throw fail(404, "This note could not be found.");
+        res.json({ ok: true });
+      },
+      mutationKeys,
+    ),
+  );
   app.get("/api/admin/limits", (req, res) =>
     res.json({ maxActiveEvents, maxEvents, retentionDays }),
   );
