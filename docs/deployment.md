@@ -50,6 +50,33 @@ The repository does not provision accounts, set secrets, enable paid plans, or d
 
 References: [Vercel Vite/API hosting](https://vercel.com/docs/frameworks/frontend/vite), [Vercel Hobby usage](https://vercel.com/docs/limits/fair-use-guidelines), [Neon pooling](https://neon.com/docs/connect/connection-pooling), [Vercel daily cron limits](https://vercel.com/docs/cron-jobs/usage-and-pricing), [GitHub Actions usage](https://docs.github.com/en/actions/concepts/billing-and-usage).
 
+## Dependency security maintenance
+
+On December 13, 2026, compatible application dependency updates removed all
+11 npm-audit flagged packages from the app's dependency tree. The resulting
+lockfile reported zero known advisories, with 14 API/database tests and 18
+browser tests passing. Minimum direct versions were raised to the tested
+releases. Unnecessary major upgrades to Vite, Lucide, and Vercel Functions were
+not required to resolve the application advisories.
+
+Workflow actions are pinned to checkout 7.0.1, setup-node 7.2.0, and
+upload-artifact 7.0.2 immutable commits. The deployment CLI is pinned to Vercel
+69.1.0; its pull/build/prebuilt-deploy options were checked locally, but the
+updated hosted workflow still needs a CI deployment run after these changes
+are pushed.
+
+The CLI is installed separately by npx and is **not covered by the application's
+clean audit**. An isolated lockfile audit of Vercel 69.1.0 still reported 35
+flagged packages (14 moderate, 20 high, one critical), including upstream tar,
+undici, and Zod dependencies. A non-forced remediation trial on the suggested
+65.x alternative did not produce a clean CLI tree either. These are unresolved
+deployment-tool advisories, not proof that every affected feature is reachable
+in our workflow. Do not claim the entire toolchain is vulnerability-free or
+apply untested cross-major dependency overrides. Keep deployments restricted to
+trusted main-branch code and monitor Vercel for patched releases. This patch
+does not update the workstation's Node/npm installation or audit managed
+platform operating systems.
+
 ## Backups and restoration
 
 `npm run backup` uses `pg_dump` to write a private-mode custom-format dump to `backups/` (gitignored). Install a PostgreSQL client version at least as new as the server. Set `DIRECT_DATABASE_URL` for Neon. Local dumps are not encrypted; store them securely and never commit them.
